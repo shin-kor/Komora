@@ -8,3 +8,5 @@
 - No live network download in CI. Unit HTML fixture and invalid URL smoke remain.
 - Verify Actions before marking complete. Next: series and chapter management, other sites.
 - Preserve upstream reader, local storage and extension ABI. One commit per work item.
+
+- Build #20 failed before job execution: corrupted workflow from text substitution. Reconstructed signing step, restored build and verification steps, and corrected Compose scope imports. Key file validated against expected certificate; GitHub secret registration not confirmed. Test-only ARM64 artifact labeled distinctly when secret is missing.
