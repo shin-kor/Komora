@@ -30,6 +30,11 @@ def wait_node(labels, timeout=35):
         except (subprocess.SubprocessError, ET.ParseError):
             pass
         time.sleep(2)
+    try:
+        root = dump()
+        print("Visible UI:", [(n.get("text"), n.get("content-desc"), n.get("resource-id"), n.get("enabled")) for n in root.iter("node") if n.get("text") or n.get("content-desc") or n.get("resource-id")], flush=True)
+    except Exception as exc:
+        print("UI dump failed:", exc, flush=True)
     raise AssertionError("UI not found: " + repr(labels))
 
 def tap(labels, timeout=35):
@@ -52,9 +57,30 @@ try:
     adb("logcat", "-c")
     adb("shell", "am", "start", "-W", "-n", PKG + "/eu.kanade.tachiyomi.ui.main.MainActivity")
     tap(["Next"], 60)
-    # Onboarding storage selection via Android DocumentsUI.
+    # Android 11+ disallows selecting the storage root or Downloads root.
+    # Create a dedicated selectable folder before launching DocumentsUI.
+    adb("shell", "mkdir", "-p", "/sdcard/Documents/KomoraCI")
     tap(["Select a folder"])
-    tap(["Use this folder", "USE THIS FOLDER"])
+    snapshot("00-picker-initial")
+    try:
+        tap(["Use this folder", "USE THIS FOLDER"], 5)
+    except AssertionError:
+        # Navigate to a dedicated folder; the picker may start in Downloads.
+        try:
+            tap(["Documents"], 5)
+        except AssertionError:
+            tap(["Show roots", "Open navigation drawer"], 10)
+            try:
+                tap(["Internal storage", "Pixel 6", "sdk_gphone64_x86_64"], 10)
+            except AssertionError:
+                tap(["Documents"], 5)
+            try:
+                tap(["Documents"], 5)
+            except AssertionError:
+                pass
+        tap(["KomoraCI"], 15)
+        snapshot("00-picker-folder")
+        tap(["Use this folder", "USE THIS FOLDER"], 20)
     tap(["Allow", "ALLOW"])
     tap(["Next"])
     tap(["Next"])
