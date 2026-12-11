@@ -14,8 +14,6 @@ import androidx.compose.material.icons.outlined.Favorite
 import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material.icons.outlined.NewReleases
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -29,7 +27,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
@@ -73,10 +70,7 @@ import exh.source.isEhBasedSource
 import exh.source.isMdBasedSource
 import exh.ui.smartsearch.SmartSearchScreen
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.CancellationException
-import eu.kanade.tachiyomi.ui.komora.UrlComicImporter
-import tachiyomi.domain.storage.service.StorageManager
+import eu.kanade.tachiyomi.ui.komora.ComicImportScreen
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.receiveAsFlow
 import mihon.feature.migration.dialog.MigrateMangaDialog
@@ -185,59 +179,6 @@ data class BrowseSourceScreen(
 
         // KMK -->
         val mangaList = screenModel.mangaPagerFlowFlow.collectAsLazyPagingItems()
-        var importDialog by remember { mutableStateOf(false) }
-        var importUrl by remember { mutableStateOf("") }
-        var importing by remember { mutableStateOf(false) }
-        var importError by remember { mutableStateOf<String?>(null) }
-        if (importDialog) {
-            AlertDialog(
-                onDismissRequest = { if (!importing) importDialog = false },
-                title = { Text("URL로 만화 가져오기") },
-                text = {
-                    Column {
-                        Text("DC인사이드 게시글 주소를 입력하세요.")
-                        OutlinedTextField(
-                            value = importUrl,
-                            onValueChange = { importUrl = it; importError = null },
-                            label = { Text("게시글 URL") },
-                            enabled = !importing,
-                            singleLine = true,
-                        )
-                        if (importing) Text("이미지를 저장하는 중...")
-                        importError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    }
-                },
-                confirmButton = {
-                    TextButton(
-                        enabled = !importing && importUrl.isNotBlank(),
-                        onClick = {
-                            importing = true
-                            importError = null
-                            scope.launch {
-                                try {
-                                    UrlComicImporter(Injekt.get<StorageManager>()).import(importUrl)
-                                    importDialog = false
-                                    importUrl = ""
-                                    mangaList.refresh()
-                                    context.toast("가져오기 완료. 작품을 길게 눌러 라이브러리에 추가하세요.")
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (e: Exception) {
-                                    importError = e.message ?: "가져오기 실패"
-                                } finally {
-                                    importing = false
-                                }
-                            }
-                        },
-                    ) { Text("가져오기") }
-                },
-                dismissButton = {
-                    TextButton(enabled = !importing, onClick = { importDialog = false }) { Text("취소") }
-                },
-            )
-        }
-
-
         val isHentaiEnabled: Boolean = Injekt.get<ExhPreferences>().isHentaiEnabled().get()
         val isConfigurableSource = screenModel.source.anyIs<ConfigurableSource>() ||
             (screenModel.source.isEhBasedSource() && isHentaiEnabled)
@@ -397,7 +338,9 @@ data class BrowseSourceScreen(
                     }
 
                     if (screenModel.source is LocalSource && !bulkFavoriteState.selectionMode) {
-                        TextButton(onClick = { importDialog = true }) { Text("URL로 만화 가져오기") }
+                        TextButton(onClick = { navigator.push(ComicImportScreen(fromLocalSource = true)) }) {
+                            Text(stringResource(KMR.strings.komora_import_title))
+                        }
                     }
                     HorizontalDivider()
                 }

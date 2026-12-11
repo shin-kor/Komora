@@ -44,7 +44,7 @@ import tachiyomi.source.local.LocalSource
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 
-internal class ComicImportScreen : Screen() {
+internal class ComicImportScreen(private val fromLocalSource: Boolean = false) : Screen() {
 
     @Composable
     override fun Content() {
@@ -172,7 +172,11 @@ internal class ComicImportScreen : Screen() {
                                             completed = done
                                             total = count
                                         }
-                                        navigator.replace(BrowseSourceScreen(LocalSource.ID, null))
+                                        if (fromLocalSource) {
+                                            navigator.pop()
+                                        } else {
+                                            navigator.replace(BrowseSourceScreen(LocalSource.ID, null))
+                                        }
                                     } catch (e: CancellationException) {
                                         throw e
                                     } catch (e: Exception) {
