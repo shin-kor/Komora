@@ -79,6 +79,7 @@ fun MoreScreen(
     onClickHistory: () -> Unit,
     // KMK -->
     onClickLibraryUpdateErrors: () -> Unit,
+    onClickUrlImport: () -> Unit = {},
     // KMK <--
 ) {
     val uriHandler = LocalUriHandler.current
@@ -94,6 +95,14 @@ fun MoreScreen(
         ) {
             item {
                 LogoHeader()
+            }
+            item {
+                TextPreferenceWidget(
+                    title = "URL로 만화 가져오기",
+                    subtitle = "DC인사이드 게시글 가져오기",
+                    icon = Icons.Outlined.GetApp,
+                    onPreferenceClick = onClickUrlImport,
+                )
             }
             item {
                 SwitchPreferenceWidget(
