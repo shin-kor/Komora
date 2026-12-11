@@ -396,7 +396,7 @@ data class BrowseSourceScreen(
                         // KMK <--
                     }
 
-                    if (sourceId == 0L && !bulkFavoriteState.selectionMode) {
+                    if (screenModel.source is LocalSource && !bulkFavoriteState.selectionMode) {
                         TextButton(onClick = { importDialog = true }) { Text("URL로 만화 가져오기") }
                     }
                     HorizontalDivider()
