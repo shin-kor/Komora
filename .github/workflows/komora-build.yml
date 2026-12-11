@@ -90,14 +90,25 @@ jobs:
           avdmanager="$(dirname "$manager")/avdmanager"
           test -x "$manager" && test -x "$avdmanager"
           "$manager" --sdk_root="$ANDROID_HOME" --install "emulator" "platform-tools" "system-images;android-34;google_apis;x86_64" > /tmp/komora-sdk.log 2>&1 || { tail -n 100 /tmp/komora-sdk.log; exit 1; }
-          "$avdmanager" create avd --force --name komora-ci --package "system-images;android-34;google_apis;x86_64" <<< no
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/komora-avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          "$avdmanager" create avd --force --name komora-ci --path "$ANDROID_AVD_HOME/komora-ci.avd" --package "system-images;android-34;google_apis;x86_64" --device pixel_6 <<< no
+          "$ANDROID_HOME/emulator/emulator" -list-avds
+          test -f "$ANDROID_AVD_HOME/komora-ci.ini" || { echo "::error::AVD metadata missing"; ls -la "$ANDROID_AVD_HOME"; exit 1; }
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx komora-ci
           test -f app/build/outputs/apk/debug/app-x86_64-debug.apk
           echo "Starting emulator"
           adb start-server
           emulator -avd komora-ci -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > komora-test-results/emulator.log 2>&1 &
-          trap 'rc=$?; tail -n 100 komora-test-results/emulator.log || true; adb logcat -d -t 2000 > komora-test-results/boot-logcat.txt 2>&1 || true; adb emu kill || true; exit "$rc"' EXIT
-          timeout 300 adb wait-for-device
-          timeout 300 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 5; done'
+          emulator_pid=$!
+          trap 'rc=$?; tail -n 100 komora-test-results/emulator.log || true; timeout 10 adb logcat -d -t 2000 > komora-test-results/boot-logcat.txt 2>&1 || true; timeout 10 adb emu kill || true; kill "$emulator_pid" 2>/dev/null || true; exit "$rc"' EXIT
+          deadline=$((SECONDS + 300))
+          while true; do
+            kill -0 "$emulator_pid" 2>/dev/null || { echo "::error::Emulator exited before boot"; exit 1; }
+            if [ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" = 1 ]; then break; fi
+            if [ "$SECONDS" -ge "$deadline" ]; then echo "::error::Emulator boot timed out"; exit 1; fi
+            sleep 5
+          done
           adb shell settings put global window_animation_scale 0
           adb shell settings put global transition_animation_scale 0
           adb shell settings put global animator_duration_scale 0
