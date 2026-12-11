@@ -4,6 +4,10 @@ on:
     branches: [komora-dev]
   workflow_dispatch:
 
+concurrency:
+  group: komora-build-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -45,6 +49,8 @@ jobs:
           "$manager" --sdk_root="$sdk" "platforms;android-36"
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
+        with:
+          cache-read-only: false
       - name: Build isolated Komora debug APK
         shell: bash
         run: |
@@ -53,7 +59,7 @@ jobs:
           for attempt in 1 2 3; do
             echo "Gradle build attempt $attempt/3"
             rc=0
-            bash gradlew :app:assembleDebug --stacktrace > /tmp/komora-build.log 2>&1 || rc=$?
+            bash gradlew :app:assembleDebug --build-cache --stacktrace > /tmp/komora-build.log 2>&1 || rc=$?
             tail -n 200 /tmp/komora-build.log
             tail -n 2000 /tmp/komora-build.log > "komora-test-results/build-attempt-$attempt-tail.log"
             if [ "$rc" -eq 0 ]; then exit 0; fi
