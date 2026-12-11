@@ -1,5 +1,4 @@
 """ADB UI smoke test for the disposable CI emulator."""
-import shlex
 import re
 import subprocess
 import time
@@ -92,43 +91,19 @@ try:
     snapshot("02-import-dialog")
     tap(["DC인사이드 게시글 URL"])
     adb("shell", "input", "text", "https://example.com/test")
-    tap(["가져오기"])
+    tap(["분석"])
     wait_node(["현재 DC인사이드 게시글만 지원합니다."])
     snapshot("03-invalid-source")
-    # Live import through the unchanged UI, followed by on-device file assertions.
     tap(["취소"])
-    tap(["URL로 만화 가져오기"])
-    tap(["DC인사이드 게시글 URL"])
-    url = "https://m.dcinside.com/board/comic_new6/7195099"
-    adb("shell", "input", "text", url)
-    tap(["가져오기"])
-    deadline = time.monotonic() + 420
-    while time.monotonic() < deadline:
-        paths = adb("shell", "find", "/sdcard", "-name", ".komora-source.txt", check=False).decode(errors="replace").splitlines()
-        matching = []
-        for path in paths:
-            if not path.startswith("/sdcard/"):
-                continue
-            # Quote remote paths because imported titles may contain spaces.
-            if adb("shell", "cat " + shlex.quote(path), check=False).decode(errors="replace").strip() == url:
-                matching.append(path)
-        if matching:
-            manga = matching[0].rsplit("/", 1)[0]
-            chapter = manga + "/Chapter 1"
-            listing = adb("shell", "ls -1 " + shlex.quote(chapter)).decode().splitlines()
-            pages = [name for name in listing if re.fullmatch(r"\d{4}\.(jpg|png|gif|webp)", name)]
-            assert pages, "No saved comic pages"
-            assert [int(name[:4]) for name in pages] == list(range(1, len(pages) + 1)), "Non-contiguous page order"
-            for name in pages:
-                size = adb("shell", "wc -c < " + shlex.quote(chapter + "/" + name)).decode().strip()
-                assert int(size) > 0, "Empty saved page: " + name
-            print("PASS: live DC import, saved pages:", len(pages))
-            snapshot("04-live-import")
-            break
-        time.sleep(5)
-    else:
-        raise AssertionError("Live DC import did not create source metadata within 420 seconds")
-    print("PASS: launch, onboarding, More menu, URL dialog, unsupported URL rejection, live import")
+    # Reinstall without uninstalling; verify a private data marker is preserved.
+    adb("shell", "run-as", PKG, "sh", "-c", "'mkdir -p files; echo komora-update > files/komora-update-marker'")
+    adb("install", "-r", "-g", "app/build/outputs/apk/debug/app-x86_64-debug.apk")
+    marker = adb("shell", "run-as", PKG, "cat", "files/komora-update-marker").decode().strip()
+    assert marker == "komora-update", "App data was not preserved"
+    adb("shell", "am", "start", "-W", "-n", PKG + "/eu.kanade.tachiyomi.ui.main.MainActivity")
+    tap(["More"], 60)
+    snapshot("04-update-preserved")
+    print("PASS: launch, onboarding, More menu, unsupported URL rejection, reinstall and private data preservation")
 finally:
     try:
         snapshot("final")

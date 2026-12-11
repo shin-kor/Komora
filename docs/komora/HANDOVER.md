@@ -1,9 +1,10 @@
 # Komora development handover
 
-- Development branch: komora-dev; do not change master.
-- Goal: site-specific comic extractors feeding a common local comic storage/reader pipeline.
-- Baseline: Build #18 passed APK and emulator smoke; user confirmed actual image import on device.
-- Current task: extract DC parser into registry and common model, retain existing UI and storage layout. Live smoke URL: https://m.dcinside.com/board/comic_new6/7195099. Verify ordered nonempty files and source metadata. Unit tests cover registry and HTML parsing.
-- Current task verification: pending CI; do not claim pass before checking Actions logs.
-- Next: discuss import UI with user before making UI changes. Series grouping and other sites later.
-- Keep one commit per task to avoid duplicate builds. Existing Maven mirror and Gradle caching stay enabled.
+- Branch: komora-dev; never modify master.
+- Baseline: Build #19 compiled and unit tests passed. User confirmed live DC import on device; CI live URL test removed by request.
+- Current scope A-C: fixed signing (requires KOMORA_SIGNING_BUNDLE repository secret), monotonic CI version code, signature check, direct single APK prerelease, split build/smoke jobs, same-APK reinstall data marker test, dedicated import screen, URL analysis, cover/source/count preview, title edit, selection, progress, cancellation cleanup.
+- Signing fingerprint SHA-256: 70c3ac439eb0c052c45bbd1dc3dbd4b4924e4bcf87d79375e7fedd6da67ecdc7. Never commit signing bundle. If secret absent, build only test artifacts and skip publish.
+- Existing unsigned-by-fixed-key builds may require one final reinstall; backup first. Cross-version update test still required after fixed signing is enabled. Same-APK reinstall is not cross-version verification.
+- No live network download in CI. Unit HTML fixture and invalid URL smoke remain.
+- Verify Actions before marking complete. Next: series and chapter management, other sites.
+- Preserve upstream reader, local storage and extension ABI. One commit per work item.

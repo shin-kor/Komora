@@ -16,6 +16,8 @@ jobs:
     if: github.repository == 'shin-kor/Komora' && github.ref == 'refs/heads/komora-dev'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    outputs:
+      fixed: ${{ steps.signing.outputs.fixed }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -51,6 +53,109 @@ jobs:
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
         with:
           cache-read-only: false
+      - name: Configure fixed signing key
+        id: signing
+        shell: bash
+        env:
+          SIGNING_BUNDLE: ${{ secrets.KOMORA_SIGNING_BUNDLE }}
+        run: |
+          set -euo pipefail
+          echo "KOMORA_VERSION_CODE=$((100000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+          if [ -z "$SIGNING_BUNDLE" ]; then
+            echo "::warning::Fixed signing secret is not configured; test APK only"
+            echo "fixed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          umask 077
+          password="${SIGNING_BUNDLE%%
+        shell: bash
+        run: |
+          mkdir -p komora-test-results
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            echo "Gradle build attempt $attempt/3"
+            rc=0
+            (bash gradlew :app:spotlessApply :app:spotlessCheck && bash gradlew :app:testDebugUnitTest --tests '*ComicExtractorTest' --build-cache --stacktrace && bash gradlew :app:assembleDebug --build-cache --stacktrace) > /tmp/komora-build.log 2>&1 || rc=$?
+            tail -n 200 /tmp/komora-build.log
+            tail -n 2000 /tmp/komora-build.log > "komora-test-results/build-attempt-$attempt-tail.log"
+            if [ "$rc" -eq 0 ]; then exit 0; fi
+            if ! grep -Eqi 'status code 429|HTTP[^[:alnum:]]*429|Too Many Requests' /tmp/komora-build.log || [ "$attempt" -eq 3 ]; then
+              exit "$rc"
+            fi
+            delay=$((attempt * 60))
+            echo "::warning::Dependency server rate limited the build; retrying in ${delay}s"
+            sleep "$delay"
+          done
+      - name: Verify APK identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          aapt="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)"
+          test -n "$aapt"
+          for apk in app/build/outputs/apk/debug/*.apk; do
+            badging="$("$aapt" dump badging "$apk")"
+            printf '%s\n' "$badging" | grep "^package: name='app.komora.dev'"
+            printf '%s\n' "$badging" | grep "^application-label:'Komora"
+          done
+      - name: Verify signing certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          apksigner="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          "$apksigner" verify --print-certs app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
+          if [ "${{ steps.signing.outputs.fixed }}" = true ]; then
+            "$apksigner" verify --print-certs app/build/outputs/apk/debug/app-arm64-v8a-debug.apk | grep -qi '70c3ac439eb0c052c45bbd1dc3dbd4b4924e4bcf87d79375e7fedd6da67ecdc7'
+          fi
+      - name: Upload Komora APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Komora-arm64-debug
+          path: app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+\n'*}"
+          echo "::add-mask::$password"
+          printf '%s' "${SIGNING_BUNDLE#*
+        shell: bash
+        run: |
+          mkdir -p komora-test-results
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            echo "Gradle build attempt $attempt/3"
+            rc=0
+            (bash gradlew :app:testDebugUnitTest --tests '*ComicExtractorTest' --build-cache --stacktrace && bash gradlew :app:assembleDebug --build-cache --stacktrace) > /tmp/komora-build.log 2>&1 || rc=$?
+            tail -n 200 /tmp/komora-build.log
+            tail -n 2000 /tmp/komora-build.log > "komora-test-results/build-attempt-$attempt-tail.log"
+            if [ "$rc" -eq 0 ]; then exit 0; fi
+            if ! grep -Eqi 'status code 429|HTTP[^[:alnum:]]*429|Too Many Requests' /tmp/komora-build.log || [ "$attempt" -eq 3 ]; then
+              exit "$rc"
+            fi
+            delay=$((attempt * 60))
+            echo "::warning::Dependency server rate limited the build; retrying in ${delay}s"
+            sleep "$delay"
+          done
+      - name: Verify APK identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          aapt="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)"
+          test -n "$aapt"
+          for apk in app/build/outputs/apk/debug/*.apk; do
+            badging="$("$aapt" dump badging "$apk")"
+            printf '%s\n' "$badging" | grep "^package: name='app.komora.dev'"
+            printf '%s\n' "$badging" | grep "^application-label:'Komora"
+          done
+      - name: Upload Komora APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Komora-arm64-debug
+          path: app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+\n'}" | base64 -d > "$RUNNER_TEMP/komora.p12"
+          echo "KOMORA_KEYSTORE_FILE=$RUNNER_TEMP/komora.p12" >> "$GITHUB_ENV"
+          echo "KOMORA_KEYSTORE_PASSWORD=$password" >> "$GITHUB_ENV"
+          echo "fixed=true" >> "$GITHUB_OUTPUT"
       - name: Build isolated Komora debug APK
         shell: bash
         run: |
@@ -88,6 +193,38 @@ jobs:
           path: app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
           if-no-files-found: error
           retention-days: 7
+      - name: Upload emulator APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Komora-x86_64-internal
+          path: app/build/outputs/apk/debug/app-x86_64-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+      - name: Remove signing file
+        if: always()
+        run: rm -f "$RUNNER_TEMP/komora.p12"
+      - name: Upload build diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Komora-build-results
+          path: komora-test-results/
+          if-no-files-found: warn
+          retention-days: 7
+  smoke:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Download emulator APK
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: Komora-x86_64-internal
+          path: app/build/outputs/apk/debug
       - name: Enable KVM access
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-komora-kvm.rules
@@ -100,6 +237,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p komora-test-results
+          export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           manager="$(command -v sdkmanager || find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager -print -quit)"
           avdmanager="$(dirname "$manager")/avdmanager"
@@ -139,3 +277,22 @@ jobs:
           path: komora-test-results/
           if-no-files-found: warn
           retention-days: 7
+  publish:
+    needs: [build, smoke]
+    if: needs.build.outputs.fixed == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download phone APK
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: Komora-arm64-debug
+      - name: Publish single APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mv app-arm64-v8a-debug.apk Komora.apk
+          tag="komora-dev-${GITHUB_RUN_NUMBER}"
+          gh release create "$tag" Komora.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Komora development ${GITHUB_RUN_NUMBER}" --notes "Fixed-signature ARM64 development APK; automated smoke test passed."

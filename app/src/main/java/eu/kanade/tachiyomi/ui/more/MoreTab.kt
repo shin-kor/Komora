@@ -7,21 +7,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.foundation.layout.Column
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.CancellationException
-import eu.kanade.tachiyomi.ui.komora.UrlComicImporter
-import tachiyomi.domain.storage.service.StorageManager
-import eu.kanade.tachiyomi.ui.browse.source.browse.BrowseSourceScreen
-import tachiyomi.source.local.LocalSource
 import androidx.compose.ui.platform.LocalContext
 import cafe.adriel.voyager.core.model.ScreenModel
 import cafe.adriel.voyager.core.model.rememberScreenModel
@@ -43,6 +28,7 @@ import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.ui.category.CategoryScreen
 import eu.kanade.tachiyomi.ui.download.DownloadQueueScreen
 import eu.kanade.tachiyomi.ui.history.HistoryTab
+import eu.kanade.tachiyomi.ui.komora.ComicImportScreen
 import eu.kanade.tachiyomi.ui.libraryUpdateError.LibraryUpdateErrorScreen
 import eu.kanade.tachiyomi.ui.setting.SettingsScreen
 import eu.kanade.tachiyomi.ui.stats.StatsScreen
@@ -85,55 +71,10 @@ data object MoreTab : Tab {
         val navigator = LocalNavigator.currentOrThrow
         val screenModel = rememberScreenModel { MoreScreenModel() }
         val downloadQueueState by screenModel.downloadQueueState.collectAsState()
-        val scope = rememberCoroutineScope()
-        var showImport by remember { mutableStateOf(false) }
-        var url by remember { mutableStateOf("") }
-        var busy by remember { mutableStateOf(false) }
-        var error by remember { mutableStateOf<String?>(null) }
-        if (showImport) {
-            AlertDialog(
-                onDismissRequest = { if (!busy) showImport = false },
-                title = { Text("URL로 만화 가져오기") },
-                text = {
-                    Column {
-                        OutlinedTextField(
-                            value = url,
-                            onValueChange = { url = it; error = null },
-                            label = { Text("DC인사이드 게시글 URL") },
-                            enabled = !busy,
-                            singleLine = true,
-                        )
-                        if (busy) Text("이미지를 저장하는 중...")
-                        error?.let { Text(it) }
-                    }
-                },
-                confirmButton = {
-                    TextButton(enabled = !busy && url.isNotBlank(), onClick = {
-                        busy = true
-                        error = null
-                        scope.launch {
-                            try {
-                                UrlComicImporter(Injekt.get<StorageManager>()).import(url)
-                                showImport = false
-                                url = ""
-                                navigator.push(BrowseSourceScreen(LocalSource.ID, null))
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                error = e.message ?: "가져오기 실패"
-                            } finally {
-                                busy = false
-                            }
-                        }
-                    }) { Text("가져오기") }
-                },
-                dismissButton = {
-                    TextButton(enabled = !busy, onClick = { showImport = false }) { Text("취소") }
-                },
-            )
-        }
         MoreScreen(
-            onClickUrlImport = { showImport = true },
+            // KMK -->
+            onClickUrlImport = { navigator.push(ComicImportScreen) },
+            // KMK <--
             downloadQueueStateProvider = { downloadQueueState },
             downloadedOnly = screenModel.downloadedOnly,
             onDownloadedOnlyChange = { screenModel.downloadedOnly = it },

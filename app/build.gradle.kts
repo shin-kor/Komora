@@ -28,7 +28,7 @@ android {
     defaultConfig {
         applicationId = "app.komora"
 
-        versionCode = 82
+        versionCode = System.getenv("KOMORA_VERSION_CODE")?.toIntOrNull() ?: 82
         versionName = "1.14.2"
 
         buildConfigField("String", "COMMIT_COUNT", "\"${getCommitCount()}\"")
@@ -40,9 +40,25 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    // KMK -->
+    signingConfigs {
+        getByName("debug") {
+            System.getenv("KOMORA_KEYSTORE_FILE")?.let { path ->
+                storeFile = file(path)
+                storeType = "PKCS12"
+                storePassword = System.getenv("KOMORA_KEYSTORE_PASSWORD")
+                keyAlias = "komora"
+                keyPassword = System.getenv("KOMORA_KEYSTORE_PASSWORD")
+            }
+        }
+    }
+    // KMK <--
+
     buildTypes {
         val debug by getting {
+            // KMK -->
             applicationIdSuffix = ".dev"
+            // KMK <--
             versionNameSuffix = "-${getCommitCount()}"
             isPseudoLocalesEnabled = true
         }

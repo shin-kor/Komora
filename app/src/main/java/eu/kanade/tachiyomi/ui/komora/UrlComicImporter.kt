@@ -10,7 +10,7 @@ import java.security.MessageDigest
 import kotlin.coroutines.coroutineContext
 
 internal class UrlComicImporter(private val storage: StorageManager) {
-    suspend fun import(rawUrl: String): String = withContext(Dispatchers.IO) {
+    suspend fun analyze(rawUrl: String): ExtractedComic = withContext(Dispatchers.IO) {
         val uri = URI(rawUrl.trim())
         require(uri.scheme == "https" || uri.scheme == "http") { "HTTP(S) URL을 입력하세요." }
         val host = requireNotNull(uri.host) { "올바른 URL을 입력하세요." }.lowercase()
@@ -21,8 +21,27 @@ internal class UrlComicImporter(private val storage: StorageManager) {
         val images = comic.images
         require(images.isNotEmpty()) { "게시글에서 이미지를 찾지 못했습니다." }
         require(images.size <= 200) { "한 게시글당 최대 200개 이미지를 지원합니다." }
-        val title = comic.title
-        val key = MessageDigest.getInstance("SHA-256").digest(uri.toString().toByteArray())
+        comic
+    }
+
+    suspend fun preview(comic: ExtractedComic): ByteArray? = withContext(Dispatchers.IO) {
+        val url = comic.cover ?: return@withContext null
+        val response = Jsoup.connect(url).userAgent(USER_AGENT).referrer(comic.resolvedUrl)
+            .ignoreContentType(true).timeout(15000).maxBodySize(4 * 1024 * 1024 + 1).execute()
+        response.bodyAsBytes().takeIf { it.size <= 4 * 1024 * 1024 && detectImageExtension(it) != null }
+    }
+
+    suspend fun save(
+        comic: ExtractedComic,
+        title: String,
+        selectedImages: List<String>,
+        onProgress: (Int, Int) -> Unit,
+    ): String = withContext(Dispatchers.IO) {
+        require(title.isNotBlank())
+        val selected = selectedImages.toSet()
+        val images = comic.images.filter { it in selected }
+        require(images.isNotEmpty() && images.size <= 200)
+        val key = MessageDigest.getInstance("SHA-256").digest(comic.sourceUrl.toByteArray())
             .take(6).joinToString("") { "%02x".format(it.toInt() and 255) }
         val safeTitle = title.map { if (it.isLetterOrDigit() || it == ' ' || it == '-' || it == '_') it else '_' }
             .joinToString("").trim().take(80).ifBlank { "Comic" }
@@ -33,6 +52,7 @@ internal class UrlComicImporter(private val storage: StorageManager) {
         try {
             val chapter = manga.createDirectory("Chapter 1") ?: error("회차 폴더 생성 실패")
             var total = 0L
+            onProgress(0, images.size)
             for ((index, url) in images.withIndex()) {
                 coroutineContext.ensureActive()
                 val response = Jsoup.connect(url).userAgent(USER_AGENT).referrer(comic.resolvedUrl)
@@ -44,12 +64,17 @@ internal class UrlComicImporter(private val storage: StorageManager) {
                 total += bytes.size
                 require(total <= 200L * 1024 * 1024) { "작품 용량 제한 초과" }
                 val file = chapter.createFile("%04d.%s".format(index + 1, extension)) ?: error("이미지 저장 실패")
+                coroutineContext.ensureActive()
                 file.openOutputStream().use { it.write(bytes) }
+                onProgress(index + 1, images.size)
             }
+            coroutineContext.ensureActive()
             val metadata = manga.createFile(".komora-source.txt") ?: error("원본 주소 저장 실패")
-            metadata.openOutputStream().use { it.write(uri.toString().toByteArray()) }
+            metadata.openOutputStream().use { it.write(comic.sourceUrl.toByteArray()) }
         } catch (e: Exception) {
-            manga.delete()
+            if (!manga.delete()) {
+                e.addSuppressed(IllegalStateException("Incomplete import folder cleanup failed"))
+            }
             throw e
         }
         name
