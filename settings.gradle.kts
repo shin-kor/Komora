@@ -8,6 +8,8 @@ pluginManagement {
         }
     }
     repositories {
+        // Google-hosted Maven Central mirror: reduce direct Central rate limiting in CI.
+        maven(url = "https://maven-central.storage-download.googleapis.com/maven2/")
         gradlePluginPortal()
         google()
         mavenCentral()
@@ -32,6 +34,8 @@ dependencyResolutionManagement {
     }
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
+        // Google-hosted Maven Central mirror: reduce direct Central rate limiting in CI.
+        maven(url = "https://maven-central.storage-download.googleapis.com/maven2/")
         mavenCentral()
         google()
         maven(url = "https://www.jitpack.io")
