@@ -59,7 +59,7 @@ jobs:
           for attempt in 1 2 3; do
             echo "Gradle build attempt $attempt/3"
             rc=0
-            bash gradlew :app:assembleDebug --build-cache --stacktrace > /tmp/komora-build.log 2>&1 || rc=$?
+            (bash gradlew :app:testDebugUnitTest --tests '*ComicExtractorTest' --build-cache --stacktrace && bash gradlew :app:assembleDebug --build-cache --stacktrace) > /tmp/komora-build.log 2>&1 || rc=$?
             tail -n 200 /tmp/komora-build.log
             tail -n 2000 /tmp/komora-build.log > "komora-test-results/build-attempt-$attempt-tail.log"
             if [ "$rc" -eq 0 ]; then exit 0; fi
