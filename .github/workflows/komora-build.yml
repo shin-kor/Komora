@@ -1,0 +1,40 @@
+name: Komora APK Build
+on:
+  push:
+    branches: [komora-dev]
+    paths:
+      - '.github/workflows/komora-build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.repository == 'shin-kor/Komora' && github.ref == 'refs/heads/komora-dev'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set up JDK
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          java-version-file: .github/.java-version
+          distribution: temurin
+      - name: Install Android SDK platform
+        run: sdkmanager "platforms;android-36"
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
+      - name: Build original debug APK
+        run: bash gradlew :app:assembleDebug --stacktrace
+      - name: Upload baseline APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Komora-baseline-debug
+          path: app/build/outputs/apk/debug/**/*.apk
+          if-no-files-found: error
+          retention-days: 7
