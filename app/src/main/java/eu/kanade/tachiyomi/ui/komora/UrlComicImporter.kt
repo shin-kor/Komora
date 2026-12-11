@@ -57,15 +57,10 @@ internal class UrlComicImporter(private val storage: StorageManager) {
                 coroutineContext.ensureActive()
                 val response = Jsoup.connect(url).userAgent(USER_AGENT).referrer(document.location())
                     .ignoreContentType(true).timeout(30000).maxBodySize(20 * 1024 * 1024 + 1).execute()
-                val extension = when (response.contentType()?.substringBefore(';')?.lowercase()) {
-                    "image/jpeg" -> "jpg"
-                    "image/png" -> "png"
-                    "image/webp" -> "webp"
-                    "image/gif" -> "gif"
-                    else -> error("지원하지 않는 이미지 형식: ${response.contentType()}")
-                }
                 val bytes = response.bodyAsBytes()
                 require(bytes.isNotEmpty() && bytes.size <= 20 * 1024 * 1024) { "이미지 용량 제한 초과" }
+                val extension = detectImageExtension(bytes)
+                    ?: error("이미지 ${index + 1} 형식 판별 실패: ${response.contentType()} (${bytes.size} bytes)")
                 total += bytes.size
                 require(total <= 200L * 1024 * 1024) { "작품 용량 제한 초과" }
                 val file = chapter.createFile("%04d.%s".format(index + 1, extension)) ?: error("이미지 저장 실패")
@@ -78,6 +73,22 @@ internal class UrlComicImporter(private val storage: StorageManager) {
             throw e
         }
         name
+    }
+
+    private fun detectImageExtension(bytes: ByteArray): String? {
+        fun matches(offset: Int, vararg signature: Int): Boolean =
+            bytes.size >= offset + signature.size &&
+                signature.indices.all { (bytes[offset + it].toInt() and 0xff) == signature[it] }
+
+        return when {
+            matches(0, 0xff, 0xd8, 0xff) -> "jpg"
+            matches(0, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a) -> "png"
+            matches(0, 0x47, 0x49, 0x46, 0x38, 0x37, 0x61) ||
+                matches(0, 0x47, 0x49, 0x46, 0x38, 0x39, 0x61) -> "gif"
+            matches(0, 0x52, 0x49, 0x46, 0x46) &&
+                matches(8, 0x57, 0x45, 0x42, 0x50) -> "webp"
+            else -> null
+        }
     }
 
     private companion object {
