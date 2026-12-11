@@ -83,7 +83,9 @@ jobs:
             echo "Gradle build attempt $attempt/3"
             rc=0
             (bash gradlew :app:spotlessApply --stacktrace && bash gradlew :app:spotlessCheck :app:testDebugUnitTest --tests '*ComicExtractorTest' :app:assembleDebug --build-cache --stacktrace) > /tmp/komora-build.log 2>&1 || rc=$?
+            grep -E '(^e: |^error:|^FAILURE:|^\* What went wrong:|^Execution failed for task|^> Task .*FAILED|^.*\.kt:[0-9]+)' /tmp/komora-build.log | head -n 150 || true
             tail -n 200 /tmp/komora-build.log
+            cp /tmp/komora-build.log "komora-test-results/build-attempt-$attempt.log"
             tail -n 2000 /tmp/komora-build.log > "komora-test-results/build-attempt-$attempt-tail.log"
             if [ "$rc" -eq 0 ]; then exit 0; fi
             if ! grep -Eqi 'status code 429|HTTP[^[:alnum:]]*429|Too Many Requests' /tmp/komora-build.log || [ "$attempt" -eq 3 ]; then

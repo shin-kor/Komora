@@ -44,8 +44,7 @@ import tachiyomi.source.local.LocalSource
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 
-internal data object ComicImportScreen : Screen() {
-    private fun readResolve(): Any = ComicImportScreen
+internal class ComicImportScreen : Screen() {
 
     @Composable
     override fun Content() {

@@ -74,7 +74,7 @@ data object MoreTab : Tab {
         val downloadQueueState by screenModel.downloadQueueState.collectAsState()
         MoreScreen(
             // KMK -->
-            onClickUrlImport = { navigator.push(ComicImportScreen) },
+            onClickUrlImport = { navigator.push(ComicImportScreen()) },
             // KMK <--
             downloadQueueStateProvider = { downloadQueueState },
             downloadedOnly = screenModel.downloadedOnly,
