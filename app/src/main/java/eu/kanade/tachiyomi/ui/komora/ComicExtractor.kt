@@ -15,6 +15,7 @@ internal data class ExtractedComic(
     val cover: String? = null,
     val description: String? = null,
     val publishedDate: String? = null,
+    val chapters: List<ComicChapter> = emptyList(),
 )
 
 internal interface ComicExtractor {
@@ -37,3 +38,14 @@ internal object ComicExtractors {
         return extractor.extract(sourceUrl, document)
     }
 }
+
+internal data class ComicChapter(val url: String, val title: String, val name: String)
+
+internal fun chapterName(title: String): String? =
+    Regex("""(?:^|\s)(\d+(?:\s*[~–-]\s*\d+)?)(?:\s*(?:화|편|회))?\s*$""")
+        .find(title)?.groupValues?.get(1)?.replace(" ", "")
+
+internal fun seriesTitle(title: String): String =
+    chapterName(title)?.let {
+        title.replace(Regex("""\s*\d+(?:\s*[~–-]\s*\d+)?(?:\s*(?:화|편|회))?\s*$"""), "").trim()
+    }?.ifBlank { title } ?: title

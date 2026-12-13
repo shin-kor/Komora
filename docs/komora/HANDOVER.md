@@ -13,3 +13,5 @@
 
 - User instruction: unless explicitly asked not to modify or build, diagnose failures, fix, commit, trigger build and inspect available test results without asking for another instruction.
 - Build #22 compiler failure: legacy UrlComicImporter.import call in BrowseSourceScreen. Both import entry points now use ComicImportScreen; local-source entry returns to previous screen. Local paging refresh after returning remains to be verified.
+
+- D phase: initial series container detection, editable chapter ranges, selection, existing local work selection, sequential saving with per-chapter URL marker. Mobile actual markup not verified; legacy marker migration and cross-version test pending. No live URL in CI.

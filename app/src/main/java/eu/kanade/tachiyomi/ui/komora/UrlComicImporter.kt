@@ -35,6 +35,8 @@ internal class UrlComicImporter(private val storage: StorageManager) {
         comic: ExtractedComic,
         title: String,
         selectedImages: List<String>,
+        chapterName: String = "Chapter 1",
+        existingWork: String? = null,
         onProgress: (Int, Int) -> Unit,
     ): String = withContext(Dispatchers.IO) {
         require(title.isNotBlank())
@@ -45,12 +47,16 @@ internal class UrlComicImporter(private val storage: StorageManager) {
             .take(6).joinToString("") { "%02x".format(it.toInt() and 255) }
         val safeTitle = title.map { if (it.isLetterOrDigit() || it == ' ' || it == '-' || it == '_') it else '_' }
             .joinToString("").trim().take(80).ifBlank { "Comic" }
-        val name = "$safeTitle [$key]"
+        val name = existingWork ?: "$safeTitle [$key]"
         val root = storage.getLocalSourceDirectory() ?: error("Komora 저장소를 먼저 설정하세요.")
-        require(root.findFile(name) == null) { "이미 가져온 작품입니다." }
-        val manga = root.createDirectory(name) ?: error("작품 폴더 생성 실패")
+        val existing = root.findFile(name)
+        require(existingWork != null || existing == null) { "이미 가져온 작품입니다." }
+        val manga = existing ?: root.createDirectory(name) ?: error("작품 폴더 생성 실패")
+        val safeChapter = chapterName.replace(Regex("""[^\p{L}\p{N} ~_-]"""), "_").trim().take(100).ifBlank { "Chapter 1" }
+        val marker = ".komora-source-$key.txt"
+        require(manga.findFile(marker) == null && manga.findFile(safeChapter) == null) { "이미 저장된 회차입니다." }
+        val chapter = manga.createDirectory(safeChapter) ?: error("회차 폴더 생성 실패")
         try {
-            val chapter = manga.createDirectory("Chapter 1") ?: error("회차 폴더 생성 실패")
             var total = 0L
             onProgress(0, images.size)
             for ((index, url) in images.withIndex()) {
@@ -69,15 +75,21 @@ internal class UrlComicImporter(private val storage: StorageManager) {
                 onProgress(index + 1, images.size)
             }
             coroutineContext.ensureActive()
-            val metadata = manga.createFile(".komora-source.txt") ?: error("원본 주소 저장 실패")
+            val metadata = manga.createFile(marker) ?: error("원본 주소 저장 실패")
             metadata.openOutputStream().use { it.write(comic.sourceUrl.toByteArray()) }
         } catch (e: Exception) {
-            if (!manga.delete()) {
+            manga.findFile(marker)?.delete()
+            if (!(if (existing == null) manga.delete() else chapter.delete())) {
                 e.addSuppressed(IllegalStateException("Incomplete import folder cleanup failed"))
             }
             throw e
         }
         name
+    }
+
+    suspend fun works(): List<String> = withContext(Dispatchers.IO) {
+        storage.getLocalSourceDirectory()?.listFiles()?.filter { it.isDirectory }
+            ?.mapNotNull { it.name }?.sorted().orEmpty()
     }
 
     private fun detectImageExtension(bytes: ByteArray): String? {

@@ -49,4 +49,15 @@ class ComicExtractorTest {
             ComicExtractors.extract(DcComicExtractor, url, document)
         }
     }
+    @Test
+    fun `series links are scoped and chapter ranges preserved`() {
+        val doc = Jsoup.parse(
+            """<div class="dc_series"><a href="/board/comic/1">Example 1~10</a>
+                <a href="/board/comic/2">Example 11~20</a></div>
+                <a href="/board/comic/3">Unrelated</a>""",
+            "https://m.dcinside.com/board/comic/1",
+        )
+        DcComicExtractor.seriesChapters(doc).map { it.name } shouldBe listOf("1~10", "11~20")
+        seriesTitle("Example 11~20") shouldBe "Example"
+    }
 }

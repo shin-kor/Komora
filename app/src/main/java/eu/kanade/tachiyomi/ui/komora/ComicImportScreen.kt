@@ -54,6 +54,11 @@ internal class ComicImportScreen(private val fromLocalSource: Boolean = false) :
         var url by remember { mutableStateOf("") }
         var comic by remember { mutableStateOf<ExtractedComic?>(null) }
         var title by remember { mutableStateOf("") }
+        var chapters by remember { mutableStateOf<List<ComicChapter>>(emptyList()) }
+        var chosen by remember { mutableStateOf<Set<String>>(emptySet()) }
+        var works by remember { mutableStateOf<List<String>>(emptyList()) }
+        var target by remember { mutableStateOf<String?>(null) }
+        var showWorks by remember { mutableStateOf(false) }
         var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
         var error by remember { mutableStateOf<String?>(null) }
         var busy by remember { mutableStateOf(false) }
@@ -114,7 +119,11 @@ internal class ComicImportScreen(private val fromLocalSource: Boolean = false) :
                             job = scope.launch {
                                 try {
                                     val result = importer.analyze(url)
-                                    title = result.title
+                                    title = if (result.chapters.isEmpty()) result.title else seriesTitle(result.title)
+                                    chapters = if (result.chapters.isEmpty()) emptyList() else (result.chapters + ComicChapter(result.sourceUrl, result.title, chapterName(result.title) ?: result.title)).distinctBy { it.url }
+                                    chosen = chapters.map { it.url }.toSet()
+                                    works = importer.works()
+                                    target = null
                                     selected = result.images.toSet()
                                     comic = result
                                 } catch (e: CancellationException) {
@@ -158,8 +167,24 @@ internal class ComicImportScreen(private val fromLocalSource: Boolean = false) :
                                 Text(stringResource(KMR.strings.komora_clear_all))
                             }
                         }
+                        TextButton(enabled = !busy, onClick = { showWorks = !showWorks }) {
+                            Text(target ?: "신규 작품으로 저장 / 기존 작품 선택")
+                        }
+                        if (showWorks) {
+                            TextButton(onClick = { target = null; showWorks = false }) { Text("신규 작품") }
+                            works.forEach { work ->
+                                TextButton(onClick = { target = work; showWorks = false }) { Text(work) }
+                            }
+                        }
+                        if (chapters.isNotEmpty()) {
+                            Text("시리즈: ${chosen.size} / ${chapters.size}")
+                            Row {
+                                TextButton(enabled = !busy, onClick = { chosen = chapters.map { it.url }.toSet() }) { Text("전체 회차 선택") }
+                                TextButton(enabled = !busy, onClick = { chosen = emptySet() }) { Text("전체 해제") }
+                            }
+                        }
                         Button(
-                            enabled = !busy && title.isNotBlank() && selected.isNotEmpty(),
+                            enabled = !busy && title.isNotBlank() && (if (chapters.isEmpty()) selected.isNotEmpty() else chosen.isNotEmpty()),
                             onClick = {
                                 busy = true
                                 saving = true
@@ -168,9 +193,23 @@ internal class ComicImportScreen(private val fromLocalSource: Boolean = false) :
                                 total = selected.size
                                 job = scope.launch {
                                     try {
-                                        importer.save(result, title, selected.toList()) { done, count ->
-                                            completed = done
-                                            total = count
+                                        if (chapters.isEmpty()) {
+                                            importer.save(result, title, selected.toList(), chapterName(result.title) ?: "Chapter 1", target) { done, count ->
+                                                completed = done
+                                                total = count
+                                            }
+                                        } else {
+                                            var work = target
+                                            val queue = chapters.filter { it.url in chosen }
+                                            for ((index, entry) in queue.withIndex()) {
+                                                val item = if (entry.url == result.sourceUrl) result else importer.analyze(entry.url)
+                                                val pages = if (entry.url == result.sourceUrl) selected.toList() else item.images
+                                                work = importer.save(item, title, pages, entry.name, work) { _, _ ->
+                                                    completed = index
+                                                    total = queue.size
+                                                }
+                                                completed = index + 1
+                                            }
                                         }
                                         if (fromLocalSource) {
                                             navigator.pop()
@@ -197,6 +236,23 @@ internal class ComicImportScreen(private val fromLocalSource: Boolean = false) :
                             TextButton(onClick = { job?.cancel() }) {
                                 Text(stringResource(KMR.strings.komora_cancel_download))
                             }
+                        }
+                    }
+                    itemsIndexed(chapters, key = { _, chapter -> chapter.url }) { index, chapter ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = chapter.url in chosen,
+                                enabled = !busy,
+                                onCheckedChange = { checked -> chosen = if (checked) chosen + chapter.url else chosen - chapter.url },
+                            )
+                            OutlinedTextField(
+                                value = chapter.name,
+                                onValueChange = { value -> chapters = chapters.mapIndexed { i, item -> if (i == index) item.copy(name = value) else item } },
+                                label = { Text(chapter.title) },
+                                enabled = !busy,
+                                modifier = Modifier.weight(1f),
+                                singleLine = true,
+                            )
                         }
                     }
                     itemsIndexed(result.images, key = { _, image -> image }) { index, image ->
