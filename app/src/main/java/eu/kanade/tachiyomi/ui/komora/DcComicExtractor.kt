@@ -32,7 +32,7 @@ internal object DcComicExtractor : ComicExtractor {
             .mapNotNull { image ->
                 if (image.hasClass("written_dccon")) return@mapNotNull null
                 listOf("data-original", "data-src", "src").firstNotNullOfOrNull { attr ->
-                    image.absUrl(attr).takeIf { it.startsWith("https://") || it.startsWith("http://") }
+                    image.absUrl(attr).takeIf { acceptsImage(it) }
                 }
             }.distinct()
         val title = document.selectFirst(".title_subject, .tit_subject")?.text()

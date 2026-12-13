@@ -65,6 +65,9 @@ internal class ComicImportScreen(private val fromLocalSource: Boolean = false) :
         var completed by remember { mutableStateOf(0) }
         var total by remember { mutableStateOf(0) }
         var job by remember { mutableStateOf<Job?>(null) }
+        var queueText by remember { mutableStateOf("") }
+        var failedUrls by remember { mutableStateOf(emptyList<String>()) }
+        var history by remember { mutableStateOf(emptyList<String>()) }
         var cover by remember { mutableStateOf<ByteArray?>(null) }
         val failure = stringResource(KMR.strings.komora_import_failed)
 
@@ -117,6 +120,8 @@ internal class ComicImportScreen(private val fromLocalSource: Boolean = false) :
                             comic = null
                             job = scope.launch {
                                 try {
+                                    total = 0
+                                    completed = 0
                                     val result = importer.analyze(url)
                                     title = if (result.chapters.isEmpty()) result.title else seriesTitle(result.title)
                                     chapters = if (result.chapters.isEmpty()) emptyList() else (result.chapters + ComicChapter(result.sourceUrl, result.title, chapterName(result.title) ?: result.title)).distinctBy { it.url }
@@ -135,6 +140,46 @@ internal class ComicImportScreen(private val fromLocalSource: Boolean = false) :
                             }
                         },
                     ) { Text(stringResource(KMR.strings.komora_analyze)) }
+                    OutlinedTextField(
+                        value = queueText,
+                        onValueChange = { queueText = it },
+                        label = { Text("일괄 가져오기 URL (한 줄에 하나)") },
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !busy,
+                    )
+                    Button(enabled = !busy && queueText.isNotBlank(), onClick = {
+                        val queue = queueText.lines().map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(100)
+                        busy = true
+                        saving = false
+                        completed = 0
+                        total = queue.size
+                        failedUrls = queue
+                        job = scope.launch {
+                            try {
+                                for (address in queue) {
+                                    try {
+                                        val item = importer.analyze(address)
+                                        val work = importer.save(item, item.title, item.images, chapterName(item.title) ?: "Chapter 1") { _, _ -> }
+                                        KomoraLibrary.register(work, item.title)
+                                        history = (listOf("완료: ${item.title}") + history).take(100)
+                                        failedUrls = failedUrls - address
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (e: Exception) {
+                                        history = (listOf("실패: $address - ${e.message}") + history).take(100)
+                                    }
+                                    completed++
+                                }
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    }) { Text("일괄 가져오기 실행") }
+                    if (busy && !saving && total > 0) Text("처리 $completed / $total")
+                    if (failedUrls.isNotEmpty()) {
+                        TextButton(enabled = !busy, onClick = { queueText = failedUrls.joinToString("\n") }) { Text("실패·미완료 URL 다시 선택") }
+                    }
+                    history.take(10).forEach { Text(it, maxLines = 2) }
                     if (busy && !saving) LinearProgressIndicator(Modifier.fillMaxWidth())
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }

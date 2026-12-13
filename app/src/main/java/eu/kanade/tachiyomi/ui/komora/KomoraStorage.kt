@@ -2,6 +2,15 @@ package eu.kanade.tachiyomi.ui.komora
 
 import com.hippo.unifile.UniFile
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.longOrNull
 import kotlinx.coroutines.withContext
 import org.jsoup.Jsoup
 import org.jsoup.parser.Parser
@@ -16,6 +25,9 @@ import uy.kohesive.injekt.api.get
 internal data class StoredChapter(val folder: String, val title: String, val origin: String?)
 
 internal object KomoraStorage {
+    private val mutation = Mutex()
+    private const val STATE = ".komora-reading-state.json"
+
     private fun root() = Injekt.get<StorageManager>().getLocalSourceDirectory() ?: error("저장소를 설정하세요.")
 
     fun safeName(value: String): String {
@@ -121,7 +133,15 @@ internal object KomoraStorage {
             if (existing == null) dest.delete() else copy.delete()
             throw e
         }
-        KomoraLibrary.register(targetName, targetName)
+        val id = KomoraLibrary.register(targetName, targetName)
+        val repository = Injekt.get<ChapterRepository>()
+        val sourceManga = Injekt.get<MangaRepository>().getMangaByUrlAndSourceId(source, LocalSource.ID)
+        val original = sourceManga?.let { repository.getChapterByUrlAndMangaId("$source/${chapter.folder}", it.id) }
+        val copied = repository.getChapterByUrlAndMangaId("$targetName/${chapter.folder}", id)
+        if (original != null && copied != null) {
+            repository.update(ChapterUpdate(id = copied.id, read = original.read, bookmark = original.bookmark, lastPageRead = original.lastPageRead, memo = original.memo))
+        }
+        id
     }
 
     suspend fun backup(name: String): String = withContext(Dispatchers.IO) {
@@ -132,6 +152,19 @@ internal object KomoraStorage {
         val dest = base.createDirectory(backupName) ?: error("백업 생성 실패")
         try {
             copyTree(source, dest)
+            val manga = Injekt.get<MangaRepository>().getMangaByUrlAndSourceId(name, LocalSource.ID)
+            val entries = manga?.let { Injekt.get<ChapterRepository>().getChapterByMangaId(it.id) }.orEmpty()
+            val state = JsonArray(entries.map { chapter ->
+                JsonObject(mapOf(
+                    "folder" to JsonPrimitive(chapter.url.substringAfter('/')),
+                    "read" to JsonPrimitive(chapter.read),
+                    "bookmark" to JsonPrimitive(chapter.bookmark),
+                    "page" to JsonPrimitive(chapter.lastPageRead),
+                    "memo" to chapter.memo,
+                ))
+            })
+            val file = dest.findFile(STATE) ?: dest.createFile(STATE) ?: error("읽기 기록 백업 실패")
+            file.openOutputStream().use { it.write(state.toString().toByteArray()) }
         } catch (e: Exception) {
             dest.delete()
             throw e
@@ -158,6 +191,86 @@ internal object KomoraStorage {
             dest.delete()
             throw e
         }
-        KomoraLibrary.register(name, name)
+        val id = KomoraLibrary.register(name, name)
+        val repository = Injekt.get<ChapterRepository>()
+        val state = source.findFile(STATE)?.openInputStream()?.bufferedReader()?.use { it.readText() }
+        if (state != null) {
+            val entries = Json.parseToJsonElement(state) as JsonArray
+            val byFolder = repository.getChapterByMangaId(id).associateBy { it.url.substringAfter('/') }
+            val updates = entries.mapNotNull { item ->
+                val obj = item as JsonObject
+                val chapter = byFolder[(obj["folder"] as JsonPrimitive).content] ?: return@mapNotNull null
+                ChapterUpdate(
+                    id = chapter.id,
+                    read = (obj["read"] as? JsonPrimitive)?.booleanOrNull,
+                    bookmark = (obj["bookmark"] as? JsonPrimitive)?.booleanOrNull,
+                    lastPageRead = (obj["page"] as? JsonPrimitive)?.longOrNull,
+                    memo = obj["memo"] as? JsonObject,
+                )
+            }
+            repository.updateAll(updates)
+        }
+        id
+    }
+
+    suspend fun consistency(name: String): String = withContext(Dispatchers.IO) {
+        val files = chapters(name).map { "$name/${it.folder}" }.toSet()
+        val manga = Injekt.get<MangaRepository>().getMangaByUrlAndSourceId(name, LocalSource.ID)
+        val db = manga?.let { Injekt.get<ChapterRepository>().getChapterByMangaId(it.id) }.orEmpty()
+            .map { it.url }.toSet()
+        "폴더 ${files.size}개 / DB ${db.size}개 / 미등록 폴더 ${(files - db).size}개 / 폴더 없는 DB ${(db - files).size}개 (압축 회차 제외 대상 확인 필요)"
+    }
+
+    suspend fun transfer(source: String, selected: List<StoredChapter>, target: String, move: Boolean): String =
+        mutation.withLock {
+            require(selected.isNotEmpty())
+            require(source != target)
+            safeName(target)
+            val existing = chapters(source).associateBy { it.folder }
+            require(selected.all { existing[it.folder] == it }) { "회차 목록이 변경되었습니다." }
+            // Complete a verified recovery backup before modifying any original.
+            val recovery = if (move) backup(source) else null
+            var count = 0
+            for (chapter in selected) {
+                copyChapter(source, chapter, target)
+                if (move) withContext(NonCancellable + Dispatchers.IO) {
+                    removeOriginal(source, chapter)
+                }
+                count++
+            }
+            "$count 개 회차 ${if (move) "이동" else "복사"} 완료" + (recovery?.let { " / 복구 백업: $it" } ?: "")
+        }
+
+    suspend fun deleteSelected(source: String, selected: List<StoredChapter>): String = mutation.withLock {
+        require(selected.isNotEmpty())
+        val existing = chapters(source).associateBy { it.folder }
+        require(selected.all { existing[it.folder] == it }) { "회차 목록이 변경되었습니다." }
+        val recovery = backup(source)
+        for (chapter in selected) withContext(NonCancellable + Dispatchers.IO) {
+            removeOriginal(source, chapter)
+        }
+        "${selected.size}개 회차 삭제 / 복구 백업: $recovery"
+    }
+
+    private suspend fun removeOriginal(source: String, chapter: StoredChapter) {
+        val folder = work(source)
+        val entry = folder.findFile(safeName(chapter.folder)) ?: error("회차가 없습니다.")
+        val manga = Injekt.get<MangaRepository>().getMangaByUrlAndSourceId(source, LocalSource.ID)
+        val repository = Injekt.get<ChapterRepository>()
+        val db = manga?.let { repository.getChapterByUrlAndMangaId("$source/${chapter.folder}", it.id) }
+        check(entry.delete()) { "회차 삭제 실패 (백업에서 복구 가능)" }
+        if (db != null) {
+            repository.removeChaptersWithIds(listOf(db.id))
+            check(repository.getChapterById(db.id) == null) { "DB 정리 실패 (백업에서 복구 가능)" }
+        }
+        chapter.origin?.let { origin ->
+            children(folder).filter { it.name.orEmpty().startsWith(".komora-source") && it.name.orEmpty().endsWith(".txt") }
+                .filter { marker ->
+                    runCatching {
+                        ComicExtractors.canonicalUrl(marker.openInputStream().bufferedReader().use { it.readText().trim() }) ==
+                            ComicExtractors.canonicalUrl(origin)
+                    }.getOrDefault(false)
+                }.forEach { check(it.delete()) { "원본 주소 정리 실패" } }
+        }
     }
 }

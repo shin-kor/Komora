@@ -27,6 +27,11 @@ internal interface ComicExtractor {
 
     fun canonicalUrl(url: String): String = URI(url).normalize().toString()
 
+    fun acceptsImage(url: String): Boolean = runCatching {
+        val uri = URI(url)
+        uri.scheme in listOf("http", "https") && uri.host != null && uri.userInfo == null
+    }.getOrDefault(false)
+
     fun extract(sourceUrl: String, document: Document): ExtractedComic
 }
 
