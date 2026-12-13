@@ -15,9 +15,9 @@ internal class UrlComicImporter(private val storage: StorageManager) {
         require(uri.scheme == "https" || uri.scheme == "http") { "HTTP(S) URL을 입력하세요." }
         val host = requireNotNull(uri.host) { "올바른 URL을 입력하세요." }.lowercase()
         val extractor = ComicExtractors.resolve(host)
-            ?: error("현재 DC인사이드 게시글만 지원합니다.")
+            ?: error("지원 사이트: " + ComicExtractors.supportedSites.joinToString())
         val document = Jsoup.connect(uri.toString()).userAgent(USER_AGENT).timeout(30000).maxBodySize(4 * 1024 * 1024).get()
-        val comic = ComicExtractors.extract(extractor, uri.toString(), document)
+        val comic = ComicExtractors.extract(extractor, extractor.canonicalUrl(uri.toString()), document)
         val images = comic.images
         require(images.isNotEmpty()) { "게시글에서 이미지를 찾지 못했습니다." }
         require(images.size <= 200) { "한 게시글당 최대 200개 이미지를 지원합니다." }
@@ -56,7 +56,13 @@ internal class UrlComicImporter(private val storage: StorageManager) {
         val safeChapter = chapterName.replace(Regex("""[^\p{L}\p{N} ~_-]"""), "_").trim().take(100).ifBlank { "Chapter 1" }
         val marker = ".komora-source-$key.txt"
         val legacyUrl = manga.findFile(".komora-source.txt")?.openInputStream()?.bufferedReader()?.use { it.readText().trim() }
-        require(legacyUrl != comic.sourceUrl && manga.findFile(marker) == null && manga.findFile(safeChapter) == null) { "이미 저장된 회차입니다." }
+        val priorUrls = if (existing == null) emptyList() else KomoraLibrary.origins(name)
+        require(
+            legacyUrl != comic.sourceUrl &&
+                priorUrls.none { runCatching { ComicExtractors.canonicalUrl(it) }.getOrNull() == comic.sourceUrl } &&
+                manga.findFile(marker) == null &&
+                manga.findFile(safeChapter) == null,
+        ) { "이미 저장된 회차입니다." }
         val chapter = manga.createDirectory(safeChapter) ?: error("회차 폴더 생성 실패")
         try {
             var total = 0L
@@ -101,7 +107,7 @@ internal class UrlComicImporter(private val storage: StorageManager) {
 
     suspend fun works(): List<String> = withContext(Dispatchers.IO) {
         storage.getLocalSourceDirectory()?.listFiles()?.filter { it.isDirectory }
-            ?.mapNotNull { it.name }?.sorted().orEmpty()
+            ?.mapNotNull { it.name }?.filterNot { it.startsWith(".") }?.sorted().orEmpty()
     }
 
     private fun detectImageExtension(bytes: ByteArray): String? {

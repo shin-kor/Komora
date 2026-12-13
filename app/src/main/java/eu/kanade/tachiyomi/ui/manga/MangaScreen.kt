@@ -24,7 +24,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
@@ -53,6 +52,7 @@ import eu.kanade.presentation.manga.DuplicateMangaDialog
 import eu.kanade.presentation.manga.EditCoverAction
 import eu.kanade.presentation.manga.MangaScreen
 import eu.kanade.tachiyomi.ui.komora.KomoraLibrary
+import eu.kanade.tachiyomi.ui.komora.KomoraManageScreen
 import eu.kanade.presentation.manga.components.ClearMangaDialog
 import eu.kanade.presentation.manga.components.DeleteChaptersDialog
 import eu.kanade.presentation.manga.components.MangaCoverDialog
@@ -233,7 +233,6 @@ class MangaScreen(
         // KMK <--
         val haptic = LocalHapticFeedback.current
         val isHttpSource = remember { successState.source is HttpSource }
-        val uriHandler = LocalUriHandler.current
         var komoraOrigins by remember(successState.manga.url) { mutableStateOf(emptyList<String>()) }
         LaunchedEffect(successState.manga.url, successState.source.id) {
             komoraOrigins = if (successState.source.id == 0L) KomoraLibrary.origins(successState.manga.url) else emptyList()
@@ -291,7 +290,7 @@ class MangaScreen(
             // SY -->
             onWebViewClicked = {
                 if (komoraOrigins.isNotEmpty()) {
-                    uriHandler.openUri(komoraOrigins.first())
+                    navigator.push(KomoraManageScreen(successState.manga.url))
                 } else if (successState.mergedData == null) {
                     openMangaInWebView(
                         navigator,
@@ -444,7 +443,9 @@ class MangaScreen(
             onRelatedMangaClick = { navigator.push(MangaScreen(it.id, true)) },
             onRelatedMangaLongClick = { bulkFavoriteScreenModel.addRemoveManga(it, haptic) },
             onSourceClick = {
-                if (successState.source !is StubSource) {
+                if (successState.source.id == 0L) {
+                    navigator.push(KomoraManageScreen(successState.manga.url))
+                } else if (successState.source !is StubSource) {
                     // KMK -->
                     if (successState.mergedData == null) {
                         screenModel.source?.let { browseSource(navigator, it, screenModel.useNewSourceNavigation) }

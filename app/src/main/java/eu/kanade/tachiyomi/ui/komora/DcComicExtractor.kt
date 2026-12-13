@@ -5,8 +5,27 @@ import java.net.URI
 
 internal object DcComicExtractor : ComicExtractor {
     override val source = "dcinside"
+    override val displayName = "DC인사이드"
 
     override fun supports(host: String) = host == "dcinside.com" || host.endsWith(".dcinside.com")
+
+    override fun canonicalUrl(url: String): String {
+        val uri = URI(url)
+        val mobile = Regex("""/board/([^/]+)/(\d+)/?$""").matchEntire(uri.path)
+        if (mobile != null) return "https://m.dcinside.com/board/${mobile.groupValues[1]}/${mobile.groupValues[2]}"
+        val query = uri.rawQuery.orEmpty().split('&').mapNotNull {
+            val pair = it.split('=', limit = 2)
+            if (pair.size == 2) pair[0] to pair[1] else null
+        }.toMap()
+        val board = query["id"]
+        val number = query["no"]
+        if (uri.path.trimEnd('/').endsWith("/board/view") && board != null && number != null &&
+            board.matches(Regex("[A-Za-z0-9_-]+")) && number.matches(Regex("[0-9]+"))
+        ) {
+            return "https://m.dcinside.com/board/$board/$number"
+        }
+        return super.canonicalUrl(url)
+    }
 
     override fun extract(sourceUrl: String, document: Document): ExtractedComic {
         val images = document.select(".write_div img, .writing_view_box img, .thum-txtin img, .gallview_contents .write_div img")
@@ -39,5 +58,5 @@ internal object DcComicExtractor : ComicExtractor {
                 if (!mobile && !desktop) return@mapNotNull null
                 val title = link.text().trim().ifBlank { return@mapNotNull null }
                 ComicChapter(url, title, chapterName(title) ?: title)
-            }.distinctBy { it.url }.take(100)
+            }.distinctBy { canonicalUrl(it.url) }.take(100)
 }

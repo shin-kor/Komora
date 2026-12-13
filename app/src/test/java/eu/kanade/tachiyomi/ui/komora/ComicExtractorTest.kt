@@ -68,4 +68,16 @@ class ComicExtractorTest {
         doc.selectFirst("Number")?.text() shouldBe "11"
         doc.selectFirst("Web")?.text() shouldBe url
     }
+    @Test
+    fun `canonical DC links deduplicate desktop and mobile`() {
+        ComicExtractors.canonicalUrl("https://gall.dcinside.com/mgallery/board/view/?id=comic_new6&no=7195099") shouldBe url
+        ComicExtractors.canonicalUrl("$url?foo=1#top") shouldBe url
+    }
+
+    @Test
+    fun `unsafe folder names are rejected`() {
+        assertThrows<IllegalArgumentException> { KomoraStorage.safeName("../escape") }
+        assertThrows<IllegalArgumentException> { KomoraStorage.safeName(".hidden") }
+        KomoraStorage.safeName("판타즈마 릴리") shouldBe "판타즈마 릴리"
+    }
 }

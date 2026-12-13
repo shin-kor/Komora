@@ -35,9 +35,10 @@ internal object KomoraLibrary {
     }
 
     suspend fun origins(work: String): List<String> = withContext(Dispatchers.IO) {
+        val chapterUrls = KomoraStorage.chapters(work).mapNotNull { it.origin }
         val folder = Injekt.get<StorageManager>().getLocalSourceDirectory()?.findFile(work)
             ?: return@withContext emptyList()
-        folder.listFiles().orEmpty().filter {
+        val legacy = folder.listFiles().orEmpty().filter {
             it.name.orEmpty().let { name -> name == ".komora-source.txt" || (name.startsWith(".komora-source-") && name.endsWith(".txt")) }
         }.mapNotNull { file ->
             runCatching { file.openInputStream().bufferedReader().use { it.readText().trim() } }.getOrNull()
@@ -47,5 +48,6 @@ internal object KomoraLibrary {
                 uri.scheme in listOf("https", "http") && ComicExtractors.resolve(uri.host.orEmpty()) != null
             }.getOrDefault(false)
         }.distinct()
+        (chapterUrls + legacy).distinct()
     }
 }
