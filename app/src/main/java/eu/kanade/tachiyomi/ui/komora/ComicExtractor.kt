@@ -36,7 +36,7 @@ internal interface ComicExtractor {
 }
 
 internal object ComicExtractors {
-    private val extractors: List<ComicExtractor> = listOf(DcComicExtractor)
+    private val extractors: List<ComicExtractor> = listOf(DcComicExtractor, XkcdComicExtractor)
 
     val supportedSites: List<String> get() = extractors.map { it.displayName }
 

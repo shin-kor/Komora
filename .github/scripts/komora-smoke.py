@@ -92,7 +92,7 @@ try:
     tap(["DC인사이드 게시글 URL"])
     adb("shell", "input", "text", "https://example.com/test")
     tap(["분석"])
-    wait_node(["지원 사이트: DC인사이드"])
+    wait_node(["지원 사이트: DC인사이드, xkcd"])
     snapshot("03-invalid-source")
     tap(["취소"])
     # Reinstall without uninstalling; verify a private data marker is preserved.

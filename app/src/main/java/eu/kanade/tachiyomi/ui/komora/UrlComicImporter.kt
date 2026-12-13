@@ -12,7 +12,7 @@ import kotlin.coroutines.coroutineContext
 internal class UrlComicImporter(private val storage: StorageManager) {
     suspend fun analyze(rawUrl: String): ExtractedComic = withContext(Dispatchers.IO) {
         val uri = URI(rawUrl.trim())
-        require(uri.scheme == "https" || uri.scheme == "http") { "HTTP(S) URL을 입력하세요." }
+        require((uri.scheme == "https" || uri.scheme == "http") && uri.userInfo == null) { "HTTP(S) URL을 입력하세요." }
         val host = requireNotNull(uri.host) { "올바른 URL을 입력하세요." }.lowercase()
         val extractor = ComicExtractors.resolve(host)
             ?: error("지원 사이트: " + ComicExtractors.supportedSites.joinToString())

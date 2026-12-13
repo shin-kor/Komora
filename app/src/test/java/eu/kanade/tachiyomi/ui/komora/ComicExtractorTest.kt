@@ -9,12 +9,14 @@ class ComicExtractorTest {
     private val url = "https://m.dcinside.com/board/comic_new6/7195099"
 
     @Test
-    fun `registry matches only DC domains`() {
+    fun `registry matches explicit supported domains`() {
         ComicExtractors.resolve("m.dcinside.com") shouldBe DcComicExtractor
         ComicExtractors.resolve("gall.dcinside.com") shouldBe DcComicExtractor
         ComicExtractors.resolve("DCINSIDE.COM") shouldBe DcComicExtractor
         ComicExtractors.resolve("dcinside.com.example.org") shouldBe null
         ComicExtractors.resolve("example.org") shouldBe null
+        ComicExtractors.resolve("xkcd.com") shouldBe XkcdComicExtractor
+        ComicExtractors.resolve("xkcd.com.example.org") shouldBe null
     }
 
     @Test
@@ -79,5 +81,26 @@ class ComicExtractorTest {
         assertThrows<IllegalArgumentException> { KomoraStorage.safeName("../escape") }
         assertThrows<IllegalArgumentException> { KomoraStorage.safeName(".hidden") }
         KomoraStorage.safeName("판타즈마 릴리") shouldBe "판타즈마 릴리"
+    }
+    @Test
+    fun `xkcd extracts only comic image and canonical post identity`() {
+        val page = "https://www.xkcd.com/123/?ref=test"
+        val doc = Jsoup.parse(
+            """<div id="ctitle">Example</div><img src="/logo.png">
+                <div id="comic"><img src="//imgs.xkcd.com/comics/example.png" title="Note"></div>""",
+            page,
+        )
+        val comic = ComicExtractors.extract(XkcdComicExtractor, page, doc)
+        comic.sourceUrl shouldBe "https://xkcd.com/123/"
+        comic.title shouldBe "Example"
+        comic.images shouldBe listOf("https://imgs.xkcd.com/comics/example.png")
+        comic.description shouldBe "Note"
+    }
+
+    @Test
+    fun `xkcd rejects unexpected image host`() {
+        val page = "https://xkcd.com/123/"
+        val doc = Jsoup.parse("""<div id="ctitle">Example</div><div id="comic"><img src="https://example.org/a.png"></div>""", page)
+        assertThrows<IllegalArgumentException> { ComicExtractors.extract(XkcdComicExtractor, page, doc) }
     }
 }
