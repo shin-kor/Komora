@@ -14,7 +14,6 @@ import androidx.compose.material.icons.outlined.Favorite
 import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material.icons.outlined.NewReleases
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -70,7 +69,6 @@ import exh.source.isEhBasedSource
 import exh.source.isMdBasedSource
 import exh.ui.smartsearch.SmartSearchScreen
 import kotlinx.coroutines.channels.Channel
-import eu.kanade.tachiyomi.ui.komora.ComicImportScreen
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.receiveAsFlow
 import mihon.feature.migration.dialog.MigrateMangaDialog
@@ -337,11 +335,6 @@ data class BrowseSourceScreen(
                         // KMK <--
                     }
 
-                    if (screenModel.source is LocalSource && !bulkFavoriteState.selectionMode) {
-                        TextButton(onClick = { navigator.push(ComicImportScreen(fromLocalSource = true)) }) {
-                            Text(stringResource(KMR.strings.komora_import_title))
-                        }
-                    }
                     HorizontalDivider()
                 }
             },

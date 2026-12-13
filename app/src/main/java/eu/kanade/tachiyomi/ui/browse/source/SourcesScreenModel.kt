@@ -18,6 +18,7 @@ import eu.kanade.domain.source.service.SourcePreferences.DataSaver
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.presentation.browse.SourceUiModel
 import eu.kanade.presentation.components.SEARCH_DEBOUNCE_MILLIS
+import eu.kanade.tachiyomi.ui.komora.DCtoonSource
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
@@ -120,6 +121,7 @@ class SourcesScreenModel(
             }
         }
         val sources = unfilteredSources
+            .filter { it.id != DCtoonSource.ID || (smartSearchConfig == null && !nsfwOnly) }
             .filter { !nsfwOnly || it.installedExtension?.isNsfw != false }
             .filter(queryFilter(searchQuery))
         // KMK <--

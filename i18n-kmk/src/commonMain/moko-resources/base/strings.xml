@@ -243,7 +243,7 @@
     <string name="pref_discord_show_discord_button">Show Discord Button</string>
     <string name="pref_discord_show_discord_button_summary">Displays a button to join the Discord server</string>
     <string name="komora_import_title">URL로 만화 가져오기</string>
-    <string name="komora_import_url">DC인사이드 게시글 URL</string>
+    <string name="komora_import_url">DCtoon 게시글 URL</string>
     <string name="komora_analyze">분석</string>
     <string name="komora_cover">대표 이미지</string>
     <string name="komora_source">출처</string>

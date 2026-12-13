@@ -3,9 +3,9 @@ package eu.kanade.tachiyomi.ui.komora
 import org.jsoup.nodes.Document
 import java.net.URI
 
-internal object DcComicExtractor : ComicExtractor {
-    override val source = "dcinside"
-    override val displayName = "DC인사이드"
+internal object DCtoonComicExtractor : ComicExtractor {
+    override val source = "DCtoon"
+    override val displayName = "DCtoon"
 
     override fun supports(host: String) = host == "dcinside.com" || host.endsWith(".dcinside.com")
 

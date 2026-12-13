@@ -10,12 +10,12 @@ class ComicExtractorTest {
 
     @Test
     fun `registry matches explicit supported domains`() {
-        ComicExtractors.resolve("m.dcinside.com") shouldBe DcComicExtractor
-        ComicExtractors.resolve("gall.dcinside.com") shouldBe DcComicExtractor
-        ComicExtractors.resolve("DCINSIDE.COM") shouldBe DcComicExtractor
+        ComicExtractors.resolve("m.dcinside.com") shouldBe DCtoonComicExtractor
+        ComicExtractors.resolve("gall.dcinside.com") shouldBe DCtoonComicExtractor
+        ComicExtractors.resolve("DCINSIDE.COM") shouldBe DCtoonComicExtractor
         ComicExtractors.resolve("dcinside.com.example.org") shouldBe null
         ComicExtractors.resolve("example.org") shouldBe null
-        ComicExtractors.resolve("xkcd.com") shouldBe XkcdComicExtractor
+        ComicExtractors.resolve("xkcd.com") shouldBe null
         ComicExtractors.resolve("xkcd.com.example.org") shouldBe null
     }
 
@@ -35,8 +35,8 @@ class ComicExtractorTest {
             """.trimIndent(),
             url,
         )
-        val comic = ComicExtractors.extract(DcComicExtractor, url, document)
-        comic.source shouldBe "dcinside"
+        val comic = ComicExtractors.extract(DCtoonComicExtractor, url, document)
+        comic.source shouldBe "DCtoon"
         comic.sourceUrl shouldBe url
         comic.resolvedUrl shouldBe url
         comic.title shouldBe "Example comic"
@@ -48,7 +48,7 @@ class ComicExtractorTest {
     fun `redirect outside supported site is rejected`() {
         val document = Jsoup.parse("<html></html>", "https://example.org/")
         assertThrows<IllegalArgumentException> {
-            ComicExtractors.extract(DcComicExtractor, url, document)
+            ComicExtractors.extract(DCtoonComicExtractor, url, document)
         }
     }
     @Test
@@ -59,7 +59,7 @@ class ComicExtractorTest {
                 <a href="/board/comic/3">Unrelated</a>""",
             "https://m.dcinside.com/board/comic/1",
         )
-        DcComicExtractor.seriesChapters(doc).map { it.name } shouldBe listOf("1~10", "11~20")
+        DCtoonComicExtractor.seriesChapters(doc).map { it.name } shouldBe listOf("1~10", "11~20")
         seriesTitle("Example 11~20") shouldBe "Example"
     }
     @Test
@@ -83,24 +83,19 @@ class ComicExtractorTest {
         KomoraStorage.safeName("판타즈마 릴리") shouldBe "판타즈마 릴리"
     }
     @Test
-    fun `xkcd extracts only comic image and canonical post identity`() {
-        val page = "https://www.xkcd.com/123/?ref=test"
-        val doc = Jsoup.parse(
-            """<div id="ctitle">Example</div><img src="/logo.png">
-                <div id="comic"><img src="//imgs.xkcd.com/comics/example.png" title="Note"></div>""",
-            page,
-        )
-        val comic = ComicExtractors.extract(XkcdComicExtractor, page, doc)
-        comic.sourceUrl shouldBe "https://xkcd.com/123/"
-        comic.title shouldBe "Example"
-        comic.images shouldBe listOf("https://imgs.xkcd.com/comics/example.png")
-        comic.description shouldBe "Note"
+    fun `DCtoon source rejects URLs from other sites`() {
+        ComicExtractors.requireExtractor(url, DCtoonComicExtractor) shouldBe DCtoonComicExtractor
+        assertThrows<IllegalArgumentException> {
+            ComicExtractors.requireExtractor("https://example.org/", DCtoonComicExtractor)
+        }
+        assertThrows<IllegalArgumentException> {
+            ComicExtractors.requireExtractor("https://xkcd.com/123/", DCtoonComicExtractor)
+        }
     }
 
     @Test
-    fun `xkcd rejects unexpected image host`() {
-        val page = "https://xkcd.com/123/"
-        val doc = Jsoup.parse("""<div id="ctitle">Example</div><div id="comic"><img src="https://example.org/a.png"></div>""", page)
-        assertThrows<IllegalArgumentException> { ComicExtractors.extract(XkcdComicExtractor, page, doc) }
+    fun `removed source origin remains valid stored metadata`() {
+        ComicExtractors.storedOriginIdentity("https://xkcd.com/123/") shouldBe "https://xkcd.com/123/"
+        assertThrows<IllegalArgumentException> { ComicExtractors.storedOriginIdentity("file:///tmp/test") }
     }
 }

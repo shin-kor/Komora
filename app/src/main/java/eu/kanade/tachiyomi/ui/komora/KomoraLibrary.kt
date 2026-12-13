@@ -12,7 +12,6 @@ import tachiyomi.domain.storage.service.StorageManager
 import tachiyomi.source.local.LocalSource
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
-import java.net.URI
 
 internal object KomoraLibrary {
     suspend fun register(work: String, title: String): Long {
@@ -44,8 +43,8 @@ internal object KomoraLibrary {
             runCatching { file.openInputStream().bufferedReader().use { it.readText().trim() } }.getOrNull()
         }.filter { url ->
             runCatching {
-                val uri = URI(url)
-                uri.scheme in listOf("https", "http") && ComicExtractors.resolve(uri.host.orEmpty()) != null
+                ComicExtractors.storedOriginIdentity(url)
+                true
             }.getOrDefault(false)
         }.distinct()
         (chapterUrls + legacy).distinct()

@@ -43,7 +43,7 @@ import tachiyomi.presentation.core.i18n.stringResource
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 
-internal class ComicImportScreen(private val fromLocalSource: Boolean = false) : Screen() {
+internal class ComicImportScreen : Screen() {
 
     @Composable
     override fun Content() {
@@ -95,10 +95,11 @@ internal class ComicImportScreen(private val fromLocalSource: Boolean = false) :
                             if (busy) job?.cancel() else navigator.pop()
                         }) { Text(stringResource(KMR.strings.komora_cancel)) }
                         Text(
-                            stringResource(KMR.strings.komora_import_title),
+                            DCtoonSource.NAME,
                             style = MaterialTheme.typography.titleLarge,
                         )
                     }
+                    Text(stringResource(KMR.strings.komora_import_title))
                     OutlinedTextField(
                         value = url,
                         onValueChange = {
@@ -143,7 +144,7 @@ internal class ComicImportScreen(private val fromLocalSource: Boolean = false) :
                     OutlinedTextField(
                         value = queueText,
                         onValueChange = { queueText = it },
-                        label = { Text("일괄 가져오기 URL (한 줄에 하나)") },
+                        label = { Text("DCtoon 일괄 가져오기 URL (한 줄에 하나)") },
                         modifier = Modifier.fillMaxWidth(),
                         enabled = !busy,
                     )
@@ -179,6 +180,7 @@ internal class ComicImportScreen(private val fromLocalSource: Boolean = false) :
                     if (failedUrls.isNotEmpty()) {
                         TextButton(enabled = !busy, onClick = { queueText = failedUrls.joinToString("\n") }) { Text("실패·미완료 URL 다시 선택") }
                     }
+                    if (history.isNotEmpty()) Text("DCtoon 이번 실행 가져오기 이력")
                     history.take(10).forEach { Text(it, maxLines = 2) }
                     if (busy && !saving) LinearProgressIndicator(Modifier.fillMaxWidth())
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -193,7 +195,7 @@ internal class ComicImportScreen(private val fromLocalSource: Boolean = false) :
                                 contentScale = ContentScale.Fit,
                             )
                         }
-                        Text(stringResource(KMR.strings.komora_source) + ": " + result.source)
+                        Text(stringResource(KMR.strings.komora_source) + ": " + DCtoonSource.NAME)
                         Text(stringResource(KMR.strings.komora_images) + ": " + selected.size + " / " + result.images.size)
                         OutlinedTextField(
                             value = title,

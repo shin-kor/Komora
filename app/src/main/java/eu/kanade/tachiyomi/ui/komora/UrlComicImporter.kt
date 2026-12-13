@@ -13,9 +13,7 @@ internal class UrlComicImporter(private val storage: StorageManager) {
     suspend fun analyze(rawUrl: String): ExtractedComic = withContext(Dispatchers.IO) {
         val uri = URI(rawUrl.trim())
         require((uri.scheme == "https" || uri.scheme == "http") && uri.userInfo == null) { "HTTP(S) URL을 입력하세요." }
-        val host = requireNotNull(uri.host) { "올바른 URL을 입력하세요." }.lowercase()
-        val extractor = ComicExtractors.resolve(host)
-            ?: error("지원 사이트: " + ComicExtractors.supportedSites.joinToString())
+        val extractor = ComicExtractors.requireExtractor(uri.toString(), DCtoonComicExtractor)
         val document = Jsoup.connect(uri.toString()).userAgent(USER_AGENT).timeout(30000).maxBodySize(4 * 1024 * 1024).get()
         val comic = ComicExtractors.extract(extractor, extractor.canonicalUrl(uri.toString()), document)
         val images = comic.images
@@ -59,7 +57,7 @@ internal class UrlComicImporter(private val storage: StorageManager) {
         val priorUrls = if (existing == null) emptyList() else KomoraLibrary.origins(name)
         require(
             legacyUrl != comic.sourceUrl &&
-                priorUrls.none { runCatching { ComicExtractors.canonicalUrl(it) }.getOrNull() == comic.sourceUrl } &&
+                priorUrls.none { runCatching { ComicExtractors.storedOriginIdentity(it) }.getOrNull() == comic.sourceUrl } &&
                 manga.findFile(marker) == null &&
                 manga.findFile(safeChapter) == null,
         ) { "이미 저장된 회차입니다." }

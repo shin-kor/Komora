@@ -50,7 +50,7 @@ internal object KomoraStorage {
         children(work(name)).filter { it.isDirectory && !it.name.orEmpty().startsWith(".") }.map { folder ->
             val metadata = runCatching { info(folder) }.getOrNull()
             val origin = metadata?.selectFirst("Web")?.text()?.takeIf {
-                runCatching { ComicExtractors.canonicalUrl(it) }.isSuccess
+                runCatching { ComicExtractors.storedOriginIdentity(it) }.isSuccess
             }
             StoredChapter(folder.name.orEmpty(), metadata?.selectFirst("Title")?.text() ?: folder.name.orEmpty(), origin)
         }.sortedBy { it.folder }
@@ -120,7 +120,7 @@ internal object KomoraStorage {
         val dest = existing ?: root.createDirectory(targetName) ?: error("작품 생성 실패")
         require(dest.findFile(chapter.folder) == null) { "동일 회차 폴더가 있습니다." }
         require(chapter.origin == null || existing == null || KomoraLibrary.origins(targetName).none {
-            ComicExtractors.canonicalUrl(it) == ComicExtractors.canonicalUrl(chapter.origin)
+            ComicExtractors.storedOriginIdentity(it) == ComicExtractors.storedOriginIdentity(chapter.origin)
         }) { "이미 저장된 원본입니다." }
         val copy = dest.createDirectory(chapter.folder) ?: error("회차 폴더 생성 실패")
         try {
@@ -267,8 +267,8 @@ internal object KomoraStorage {
             children(folder).filter { it.name.orEmpty().startsWith(".komora-source") && it.name.orEmpty().endsWith(".txt") }
                 .filter { marker ->
                     runCatching {
-                        ComicExtractors.canonicalUrl(marker.openInputStream().bufferedReader().use { it.readText().trim() }) ==
-                            ComicExtractors.canonicalUrl(origin)
+                        ComicExtractors.storedOriginIdentity(marker.openInputStream().bufferedReader().use { it.readText().trim() }) ==
+                            ComicExtractors.storedOriginIdentity(origin)
                     }.getOrDefault(false)
                 }.forEach { check(it.delete()) { "원본 주소 정리 실패" } }
         }
