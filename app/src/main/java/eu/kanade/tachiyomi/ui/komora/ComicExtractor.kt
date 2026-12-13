@@ -75,11 +75,13 @@ internal object ComicExtractors {
 
 internal data class ComicChapter(val url: String, val title: String, val name: String)
 
+internal fun cleanPostTitle(title: String): String = title.replace(Regex("""\s+-\s+[^\r\n]+\s*갤러리\s*$"""), "").trim()
+
 internal fun chapterName(title: String): String? =
     Regex("""(?:^|\s)(\d+(?:\s*[~–-]\s*\d+)?)(?:\s*(?:화|편|회))?\s*$""")
-        .find(title)?.groupValues?.get(1)?.replace(" ", "")
+        .find(cleanPostTitle(title))?.groupValues?.get(1)?.replace(" ", "")
 
 internal fun seriesTitle(title: String): String =
     chapterName(title)?.let {
-        title.replace(Regex("""\s*\d+(?:\s*[~–-]\s*\d+)?(?:\s*(?:화|편|회))?\s*$"""), "").trim()
+        cleanPostTitle(title).replace(Regex("""\s*\d+(?:\s*[~–-]\s*\d+)?(?:\s*(?:화|편|회))?\s*$"""), "").trim()
     }?.ifBlank { title } ?: title

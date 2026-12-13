@@ -51,6 +51,7 @@ import eu.kanade.presentation.manga.ChapterSettingsDialog
 import eu.kanade.presentation.manga.DuplicateMangaDialog
 import eu.kanade.presentation.manga.EditCoverAction
 import eu.kanade.presentation.manga.MangaScreen
+import eu.kanade.tachiyomi.ui.komora.ComicImportScreen
 import eu.kanade.tachiyomi.ui.komora.KomoraLibrary
 import eu.kanade.tachiyomi.ui.komora.KomoraManageScreen
 import eu.kanade.presentation.manga.components.ClearMangaDialog
@@ -387,7 +388,11 @@ class MangaScreen(
             },
             onEditInfoClicked = screenModel::showEditMangaInfoDialog,
             onRecommendClicked = {
-                openRecommends(navigator, screenModel.source?.getMainSource(), successState.manga)
+                if (successState.source.id == 0L) {
+                    navigator.push(ComicImportScreen(successState.manga.url, successState.manga.title))
+                } else {
+                    openRecommends(navigator, screenModel.source?.getMainSource(), successState.manga)
+                }
             },
             onMergedSettingsClicked = screenModel::showEditMergedSettingsDialog,
             onMergeClicked = { openSmartSearch(navigator, successState.manga) },

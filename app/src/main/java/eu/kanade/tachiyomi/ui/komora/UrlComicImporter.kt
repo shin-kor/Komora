@@ -1,6 +1,14 @@
 package eu.kanade.tachiyomi.ui.komora
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.jsoup.Jsoup
@@ -10,10 +18,10 @@ import java.security.MessageDigest
 import kotlin.coroutines.coroutineContext
 
 internal class UrlComicImporter(private val storage: StorageManager) {
-    suspend fun analyze(rawUrl: String): ExtractedComic = withContext(Dispatchers.IO) {
+    suspend fun analyze(rawUrl: String, expected: ComicExtractor? = null): ExtractedComic = withContext(Dispatchers.IO) {
         val uri = URI(rawUrl.trim())
         require((uri.scheme == "https" || uri.scheme == "http") && uri.userInfo == null) { "HTTP(S) URL을 입력하세요." }
-        val extractor = ComicExtractors.requireExtractor(uri.toString(), DCtoonComicExtractor)
+        val extractor = ComicExtractors.requireExtractor(uri.toString(), expected)
         val document = Jsoup.connect(uri.toString()).userAgent(USER_AGENT).timeout(30000).maxBodySize(4 * 1024 * 1024).get()
         val comic = ComicExtractors.extract(extractor, extractor.canonicalUrl(uri.toString()), document)
         val images = comic.images
@@ -22,8 +30,8 @@ internal class UrlComicImporter(private val storage: StorageManager) {
         comic
     }
 
-    suspend fun preview(comic: ExtractedComic): ByteArray? = withContext(Dispatchers.IO) {
-        val url = comic.cover ?: return@withContext null
+    suspend fun preview(comic: ExtractedComic, imageUrl: String? = comic.cover): ByteArray? = withContext(Dispatchers.IO) {
+        val url = imageUrl ?: return@withContext null
         val response = Jsoup.connect(url).userAgent(USER_AGENT).referrer(comic.resolvedUrl)
             .ignoreContentType(true).timeout(15000).maxBodySize(4 * 1024 * 1024 + 1).execute()
         response.bodyAsBytes().takeIf { it.size <= 4 * 1024 * 1024 && detectImageExtension(it) != null }
@@ -35,6 +43,7 @@ internal class UrlComicImporter(private val storage: StorageManager) {
         selectedImages: List<String>,
         chapterName: String = "Chapter 1",
         existingWork: String? = null,
+        parallelism: Int = 3,
         onProgress: (Int, Int) -> Unit,
     ): String = withContext(Dispatchers.IO) {
         require(title.isNotBlank())
@@ -65,20 +74,25 @@ internal class UrlComicImporter(private val storage: StorageManager) {
         try {
             var total = 0L
             onProgress(0, images.size)
-            for ((index, url) in images.withIndex()) {
-                coroutineContext.ensureActive()
-                val response = Jsoup.connect(url).userAgent(USER_AGENT).referrer(comic.resolvedUrl)
-                    .ignoreContentType(true).timeout(30000).maxBodySize(20 * 1024 * 1024 + 1).execute()
-                val bytes = response.bodyAsBytes()
-                require(bytes.isNotEmpty() && bytes.size <= 20 * 1024 * 1024) { "이미지 용량 제한 초과" }
-                val extension = detectImageExtension(bytes)
-                    ?: error("이미지 ${index + 1} 형식 판별 실패: ${response.contentType()} (${bytes.size} bytes)")
-                total += bytes.size
-                require(total <= 200L * 1024 * 1024) { "작품 용량 제한 초과" }
-                val file = chapter.createFile("%04d.%s".format(index + 1, extension)) ?: error("이미지 저장 실패")
-                coroutineContext.ensureActive()
-                file.openOutputStream().use { it.write(bytes) }
-                onProgress(index + 1, images.size)
+            for (batch in images.withIndex().toList().chunked(parallelism.coerceIn(1, 5))) {
+                val pages = coroutineScope {
+                    batch.map { (index, url) ->
+                        async {
+                            val bytes = fetchImage(url, comic.resolvedUrl)
+                            val extension = detectImageExtension(bytes)
+                                ?: error("이미지 ${index + 1} 형식 판별 실패")
+                            Triple(index, extension, bytes)
+                        }
+                    }.awaitAll()
+                }
+                for ((index, extension, bytes) in pages) {
+                    coroutineContext.ensureActive()
+                    total += bytes.size
+                    require(total <= 200L * 1024 * 1024) { "작품 용량 제한 초과" }
+                    val file = chapter.createFile("%04d.%s".format(index + 1, extension)) ?: error("이미지 저장 실패")
+                    file.openOutputStream().use { it.write(bytes) }
+                    onProgress(index + 1, images.size)
+                }
             }
             coroutineContext.ensureActive()
             val metadata = manga.createFile(marker) ?: error("원본 주소 저장 실패")
@@ -103,9 +117,54 @@ internal class UrlComicImporter(private val storage: StorageManager) {
         name
     }
 
+    suspend fun findImportedWork(comic: ExtractedComic, title: String): String? {
+        val key = MessageDigest.getInstance("SHA-256").digest(comic.sourceUrl.toByteArray())
+            .take(6).joinToString("") { "%02x".format(it.toInt() and 255) }
+        val safeTitle = title.map { if (it.isLetterOrDigit() || it == ' ' || it == '-' || it == '_') it else '_' }
+            .joinToString("").trim().take(80).ifBlank { "Comic" }
+        val name = "$safeTitle [$key]"
+        return name.takeIf {
+            KomoraLibrary.origins(it).any { origin ->
+                runCatching { ComicExtractors.storedOriginIdentity(origin) == comic.sourceUrl }.getOrDefault(false)
+            }
+        }
+    }
+
     suspend fun works(): List<String> = withContext(Dispatchers.IO) {
         storage.getLocalSourceDirectory()?.listFiles()?.filter { it.isDirectory }
             ?.mapNotNull { it.name }?.filterNot { it.startsWith(".") }?.sorted().orEmpty()
+    }
+
+    private suspend fun fetchImage(url: String, referrer: String): ByteArray {
+        repeat(3) { attempt ->
+            coroutineContext.ensureActive()
+            try {
+                val request = Request.Builder().url(url).header("User-Agent", USER_AGENT)
+                    .header("Referer", referrer).build()
+                return IMAGE_CLIENT.newCall(request).execute().use { response ->
+                    check(response.isSuccessful) { "HTTP ${response.code}" }
+                    val body = checkNotNull(response.body)
+                    body.byteStream().use { input ->
+                        val output = java.io.ByteArrayOutputStream()
+                        val buffer = ByteArray(8192)
+                        while (true) {
+                            coroutineContext.ensureActive()
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            require(output.size() + count <= 20 * 1024 * 1024) { "이미지 용량 제한 초과" }
+                            output.write(buffer, 0, count)
+                        }
+                        output.toByteArray().also { require(it.isNotEmpty()) }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (attempt == 2 || e is IllegalArgumentException) throw e
+                delay(1000L * (attempt + 1))
+            }
+        }
+        error("이미지 다운로드 실패")
     }
 
     private fun detectImageExtension(bytes: ByteArray): String? {
@@ -125,6 +184,8 @@ internal class UrlComicImporter(private val storage: StorageManager) {
     }
 
     private companion object {
+        val IMAGE_CLIENT = OkHttpClient.Builder().connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS).build()
         const val USER_AGENT = "Mozilla/5.0 (Android) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36"
     }
 }

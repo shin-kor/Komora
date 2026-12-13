@@ -17,6 +17,7 @@ fun MangaInfoButtons(
     showMergeWithAnotherButton: Boolean,
     onRecommendClicked: () -> Unit,
     onMergeWithAnotherClicked: () -> Unit,
+    isLocalWork: Boolean = false,
 ) {
     if (showRecommendsButton || showMergeWithAnotherButton) {
         Column(Modifier.fillMaxWidth()) {
@@ -33,7 +34,7 @@ fun MangaInfoButtons(
             if (showRecommendsButton) {
                 // KMK -->
                 OutlinedButtonWithArrow(
-                    text = stringResource(SYMR.strings.az_recommends),
+                    text = if (isLocalWork) "회차 추가하기" else stringResource(SYMR.strings.az_recommends),
                     onClick = onRecommendClicked,
                 )
                 // KMK <--

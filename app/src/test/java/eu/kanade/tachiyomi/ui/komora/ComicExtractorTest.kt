@@ -98,4 +98,9 @@ class ComicExtractorTest {
         ComicExtractors.storedOriginIdentity("https://xkcd.com/123/") shouldBe "https://xkcd.com/123/"
         assertThrows<IllegalArgumentException> { ComicExtractors.storedOriginIdentity("file:///tmp/test") }
     }
+    @Test
+    fun `gallery suffix does not hide chapter range`() {
+        chapterName("번역) 판타즈마 릴리 한글판 101~110화 - 만화 갤러리") shouldBe "101~110"
+        seriesTitle("Example 101~110화 - 만화 갤러리") shouldBe "Example"
+    }
 }

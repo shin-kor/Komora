@@ -41,7 +41,7 @@ internal object DCtoonComicExtractor : ComicExtractor {
             source = source,
             sourceUrl = sourceUrl,
             resolvedUrl = document.location(),
-            title = title,
+            title = cleanPostTitle(title),
             images = images,
             cover = images.firstOrNull(),
             chapters = seriesChapters(document),

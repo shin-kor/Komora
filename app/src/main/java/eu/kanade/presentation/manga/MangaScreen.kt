@@ -495,7 +495,7 @@ private fun MangaScreenSmallImpl(
                         state.manga.source != MERGED_SOURCE_ID
                 },
                 // KMK <--
-                onClickRecommend = onRecommendClicked.takeIf { state.showRecommendationsInOverflow },
+                onClickRecommend = onRecommendClicked.takeIf { state.showRecommendationsInOverflow && !state.manga.isLocal() },
                 onClickMergedSettings = onMergedSettingsClicked.takeIf { state.manga.source == MERGED_SOURCE_ID },
                 onClickMerge = onMergeClicked.takeIf { state.showMergeInOverflow },
                 // SY <--
@@ -742,13 +742,14 @@ private fun MangaScreenSmallImpl(
                     // KMK <--
 
                     // SY -->
-                    if (!state.showRecommendationsInOverflow || state.showMergeWithAnother) {
+                    if (state.manga.isLocal() || !state.showRecommendationsInOverflow || state.showMergeWithAnother) {
                         item(
                             key = MangaScreenItem.INFO_BUTTONS,
                             contentType = MangaScreenItem.INFO_BUTTONS,
                         ) {
                             MangaInfoButtons(
-                                showRecommendsButton = !state.showRecommendationsInOverflow,
+                                showRecommendsButton = state.manga.isLocal() || !state.showRecommendationsInOverflow,
+                                isLocalWork = state.manga.isLocal(),
                                 showMergeWithAnotherButton = state.showMergeWithAnother,
                                 onRecommendClicked = onRecommendClicked,
                                 onMergeWithAnotherClicked = onMergeWithAnotherClicked,
@@ -947,7 +948,7 @@ private fun MangaScreenLargeImpl(
                         state.manga.source != MERGED_SOURCE_ID
                 },
                 // KMK <--
-                onClickRecommend = onRecommendClicked.takeIf { state.showRecommendationsInOverflow },
+                onClickRecommend = onRecommendClicked.takeIf { state.showRecommendationsInOverflow && !state.manga.isLocal() },
                 onClickMergedSettings = onMergedSettingsClicked.takeIf { state.manga.source == MERGED_SOURCE_ID },
                 onClickMerge = onMergeClicked.takeIf { state.showMergeInOverflow },
                 // SY <--
@@ -1126,9 +1127,10 @@ private fun MangaScreenLargeImpl(
                             // SY <--
                         )
                         // SY -->
-                        if (!state.showRecommendationsInOverflow || state.showMergeWithAnother) {
+                        if (state.manga.isLocal() || !state.showRecommendationsInOverflow || state.showMergeWithAnother) {
                             MangaInfoButtons(
-                                showRecommendsButton = !state.showRecommendationsInOverflow,
+                                showRecommendsButton = state.manga.isLocal() || !state.showRecommendationsInOverflow,
+                                isLocalWork = state.manga.isLocal(),
                                 showMergeWithAnotherButton = state.showMergeWithAnother,
                                 onRecommendClicked = onRecommendClicked,
                                 onMergeWithAnotherClicked = onMergeWithAnotherClicked,
