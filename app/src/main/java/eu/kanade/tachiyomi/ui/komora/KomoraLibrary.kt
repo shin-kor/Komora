@@ -38,7 +38,7 @@ internal object KomoraLibrary {
         val folder = Injekt.get<StorageManager>().getLocalSourceDirectory()?.findFile(work)
             ?: return@withContext emptyList()
         folder.listFiles().orEmpty().filter {
-            it.name.orEmpty().let { name -> name == ".komora-source.txt" || name.startsWith(".komora-source-") && name.endsWith(".txt") }
+            it.name.orEmpty().let { name -> name == ".komora-source.txt" || (name.startsWith(".komora-source-") && name.endsWith(".txt")) }
         }.mapNotNull { file ->
             runCatching { file.openInputStream().bufferedReader().use { it.readText().trim() } }.getOrNull()
         }.filter { url ->
