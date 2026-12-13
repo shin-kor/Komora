@@ -51,10 +51,12 @@ internal class UrlComicImporter(private val storage: StorageManager) {
         val root = storage.getLocalSourceDirectory() ?: error("Komora 저장소를 먼저 설정하세요.")
         val existing = root.findFile(name)
         require(existingWork != null || existing == null) { "이미 가져온 작품입니다." }
+        require(existingWork == null || existing?.isDirectory == true) { "기존 작품을 찾을 수 없습니다." }
         val manga = existing ?: root.createDirectory(name) ?: error("작품 폴더 생성 실패")
         val safeChapter = chapterName.replace(Regex("""[^\p{L}\p{N} ~_-]"""), "_").trim().take(100).ifBlank { "Chapter 1" }
         val marker = ".komora-source-$key.txt"
-        require(manga.findFile(marker) == null && manga.findFile(safeChapter) == null) { "이미 저장된 회차입니다." }
+        val legacyUrl = manga.findFile(".komora-source.txt")?.openInputStream()?.bufferedReader()?.use { it.readText().trim() }
+        require(legacyUrl != comic.sourceUrl && manga.findFile(marker) == null && manga.findFile(safeChapter) == null) { "이미 저장된 회차입니다." }
         val chapter = manga.createDirectory(safeChapter) ?: error("회차 폴더 생성 실패")
         try {
             var total = 0L
@@ -77,6 +79,16 @@ internal class UrlComicImporter(private val storage: StorageManager) {
             coroutineContext.ensureActive()
             val metadata = manga.createFile(marker) ?: error("원본 주소 저장 실패")
             metadata.openOutputStream().use { it.write(comic.sourceUrl.toByteArray()) }
+            val chapterInfo = chapter.createFile("ComicInfo.xml") ?: error("회차 정보 저장 실패")
+            chapterInfo.openOutputStream().use {
+                it.write(KomoraMetadata.chapterXml(title, chapterName, comic.sourceUrl).toByteArray())
+            }
+            if (existing == null) {
+                val workInfo = manga.createFile("ComicInfo.xml") ?: error("작품 정보 저장 실패")
+                workInfo.openOutputStream().use {
+                    it.write(KomoraMetadata.workXml(title, comic.author, comic.description, comic.sourceUrl).toByteArray())
+                }
+            }
         } catch (e: Exception) {
             manga.findFile(marker)?.delete()
             if (!(if (existing == null) manga.delete() else chapter.delete())) {

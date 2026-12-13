@@ -33,14 +33,13 @@ import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import coil3.compose.AsyncImage
 import eu.kanade.presentation.util.Screen
-import eu.kanade.tachiyomi.ui.browse.source.browse.BrowseSourceScreen
+import eu.kanade.tachiyomi.ui.manga.MangaScreen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import tachiyomi.domain.storage.service.StorageManager
 import tachiyomi.i18n.kmk.KMR
 import tachiyomi.presentation.core.i18n.stringResource
-import tachiyomi.source.local.LocalSource
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 
@@ -193,8 +192,9 @@ internal class ComicImportScreen(private val fromLocalSource: Boolean = false) :
                                 total = selected.size
                                 job = scope.launch {
                                     try {
+                                        var savedWork: String? = null
                                         if (chapters.isEmpty()) {
-                                            importer.save(result, title, selected.toList(), chapterName(result.title) ?: "Chapter 1", target) { done, count ->
+                                            savedWork = importer.save(result, title, selected.toList(), chapterName(result.title) ?: "Chapter 1", target) { done, count ->
                                                 completed = done
                                                 total = count
                                             }
@@ -208,14 +208,12 @@ internal class ComicImportScreen(private val fromLocalSource: Boolean = false) :
                                                     completed = index
                                                     total = queue.size
                                                 }
+                                                savedWork = work
                                                 completed = index + 1
                                             }
                                         }
-                                        if (fromLocalSource) {
-                                            navigator.pop()
-                                        } else {
-                                            navigator.replace(BrowseSourceScreen(LocalSource.ID, null))
-                                        }
+                                        val mangaId = KomoraLibrary.register(checkNotNull(savedWork), title)
+                                        navigator.replace(MangaScreen(mangaId))
                                     } catch (e: CancellationException) {
                                         throw e
                                     } catch (e: Exception) {

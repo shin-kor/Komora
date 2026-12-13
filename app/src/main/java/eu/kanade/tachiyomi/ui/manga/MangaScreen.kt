@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
@@ -51,6 +52,7 @@ import eu.kanade.presentation.manga.ChapterSettingsDialog
 import eu.kanade.presentation.manga.DuplicateMangaDialog
 import eu.kanade.presentation.manga.EditCoverAction
 import eu.kanade.presentation.manga.MangaScreen
+import eu.kanade.tachiyomi.ui.komora.KomoraLibrary
 import eu.kanade.presentation.manga.components.ClearMangaDialog
 import eu.kanade.presentation.manga.components.DeleteChaptersDialog
 import eu.kanade.presentation.manga.components.MangaCoverDialog
@@ -231,6 +233,11 @@ class MangaScreen(
         // KMK <--
         val haptic = LocalHapticFeedback.current
         val isHttpSource = remember { successState.source is HttpSource }
+        val uriHandler = LocalUriHandler.current
+        var komoraOrigins by remember(successState.manga.url) { mutableStateOf(emptyList<String>()) }
+        LaunchedEffect(successState.manga.url, successState.source.id) {
+            komoraOrigins = if (successState.source.id == 0L) KomoraLibrary.origins(successState.manga.url) else emptyList()
+        }
 
         LaunchedEffect(successState.manga, screenModel.source) {
             if (isHttpSource) {
@@ -283,7 +290,9 @@ class MangaScreen(
             },
             // SY -->
             onWebViewClicked = {
-                if (successState.mergedData == null) {
+                if (komoraOrigins.isNotEmpty()) {
+                    uriHandler.openUri(komoraOrigins.first())
+                } else if (successState.mergedData == null) {
                     openMangaInWebView(
                         navigator,
                         screenModel.manga,
@@ -300,7 +309,7 @@ class MangaScreen(
                         // KMK <--
                     )
                 }
-            }.takeIf { isHttpSource },
+            }.takeIf { isHttpSource || komoraOrigins.isNotEmpty() },
             // SY <--
             onWebViewLongClicked = {
                 // KMK -->

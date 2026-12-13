@@ -60,4 +60,12 @@ class ComicExtractorTest {
         DcComicExtractor.seriesChapters(doc).map { it.name } shouldBe listOf("1~10", "11~20")
         seriesTitle("Example 11~20") shouldBe "Example"
     }
+    @Test
+    fun `metadata preserves title and numeric chapter range`() {
+        val doc = Jsoup.parse(KomoraMetadata.chapterXml("A & B", "11~20", url), "", org.jsoup.parser.Parser.xmlParser())
+        doc.selectFirst("Series")?.text() shouldBe "A & B"
+        doc.selectFirst("Title")?.text() shouldBe "11~20"
+        doc.selectFirst("Number")?.text() shouldBe "11"
+        doc.selectFirst("Web")?.text() shouldBe url
+    }
 }

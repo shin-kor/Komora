@@ -15,3 +15,5 @@
 - Build #22 compiler failure: legacy UrlComicImporter.import call in BrowseSourceScreen. Both import entry points now use ComicImportScreen; local-source entry returns to previous screen. Local paging refresh after returning remains to be verified.
 
 - D phase: initial series container detection, editable chapter ranges, selection, existing local work selection, sequential saving with per-chapter URL marker. Mobile actual markup not verified; legacy marker migration and cross-version test pending. No live URL in CI.
+
+- E phase initial: automatic library registration and chapter synchronization, ComicInfo XML work/chapter metadata, source URL opening from manga detail, old single-source marker duplicate check, reuse upstream editing, cover and sorting. No destructive folder moves implemented: chapter rename/delete, physical merge/split, full reconciliation and backup/restore of image files remain pending. Verify actual LocalSource XML parsing and auto registration on device. Existing backup metadata is not a media backup.
