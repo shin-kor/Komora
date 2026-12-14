@@ -16,7 +16,7 @@ internal class AtoonCatalogueProvider(override val baseUrl: String) : AtoonProvi
     private val client get() = Injekt.get<NetworkHelper>().client
 
     override suspend fun main(query: AtoonQuery, cursor: String?): AtoonMainPage {
-        val url = cursor?.toHttpUrl() ?: origin.resolve("/index-korean.html")!!
+        val url = cursor?.toHttpUrl() ?: AtoonSearch.url(baseUrl, query.kind, query.text)
         require(url.scheme == origin.scheme && url.host == origin.host && url.port == origin.port)
         AtoonDiagnostics.add("GET $url (OkHttp)")
         val request = Request.Builder().url(url).build()
@@ -35,7 +35,7 @@ internal class AtoonCatalogueProvider(override val baseUrl: String) : AtoonProvi
             AtoonDiagnostics.add("OkHttp failed: ${e.javaClass.simpleName}: ${e.message}")
             null
         }
-        if (direct != null && direct.comics.isNotEmpty()) {
+        if (direct != null && (direct.comics.isNotEmpty() || query.kind != null)) {
             AtoonDiagnostics.add("Catalogue source: OkHttp")
             return direct
         }
