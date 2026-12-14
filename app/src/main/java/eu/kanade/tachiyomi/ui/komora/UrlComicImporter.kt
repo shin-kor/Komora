@@ -24,7 +24,10 @@ internal class UrlComicImporter(private val storage: StorageManager) {
         val extractor = ComicExtractors.requireExtractor(uri.toString(), expected)
         val document = Jsoup.connect(uri.toString()).userAgent(USER_AGENT).timeout(30000).maxBodySize(4 * 1024 * 1024).get()
         val canonical = extractor.canonicalUrl(uri.toString())
-        var comic = ComicExtractors.extract(extractor, canonical, document)
+        var comic = if (!discoverSeries && extractor == DCtoonComicExtractor) {
+            require(extractor.supports(URI(document.location()).host.orEmpty().lowercase())) { "지원하지 않는 이동 주소입니다." }
+            extractor.extractPage(canonical, document, false)
+        } else ComicExtractors.extract(extractor, canonical, document)
         if (discoverSeries && extractor == DCtoonComicExtractor && (comic.isIndex || comic.images.isEmpty() ||
                 Regex("링크\\s*(정리|모음)|회차\\s*정리|목차").containsMatchIn(comic.title))) {
             val match = Regex("""https://m\.dcinside\.com/board/([A-Za-z0-9_-]+)/(\d+)""").matchEntire(canonical)
@@ -41,11 +44,11 @@ internal class UrlComicImporter(private val storage: StorageManager) {
                 }
             }
         }
-        val images = comic.images
-        require(images.isNotEmpty() || (discoverSeries && comic.chapters.isNotEmpty())) { "게시글에서 이미지 또는 회차 목록을 찾지 못했습니다." }
-        require(images.size <= 200) { "한 게시글당 최대 200개 이미지를 지원합니다." }
+        if (discoverSeries) require(comic.images.isNotEmpty() || comic.chapters.isNotEmpty()) { "게시글에서 이미지 또는 회차 목록을 찾지 못했습니다." }
         comic
     }
+
+    suspend fun inspect(url: String): ExtractedComic = analyze(url, discoverSeries = false)
 
     suspend fun preview(comic: ExtractedComic, imageUrl: String? = comic.cover): ByteArray? = withContext(Dispatchers.IO) {
         val url = imageUrl ?: return@withContext null

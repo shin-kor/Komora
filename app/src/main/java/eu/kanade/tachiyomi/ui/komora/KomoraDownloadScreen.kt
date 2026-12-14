@@ -61,6 +61,22 @@ internal class KomoraDownloadScreen : Screen() {
                     val pageTotal = info.progress.getInt("pageTotal", 0)
                     if (pageTotal > 0) LinearProgressIndicator(progress = { (info.progress.getInt("pageDone", 0).toFloat() / pageTotal).coerceIn(0f, 1f) })
                     info.outputData.getString("error")?.let { Text(it) }
+                    val failures = data?.optJSONArray("failures")
+                    if (failures != null && failures.length() > 0) {
+                        Text("실패 회차 " + failures.length() + "개", color = MaterialTheme.colorScheme.error)
+                        for (pos in 0 until failures.length()) {
+                            val entry = failures.getJSONObject(pos)
+                            Row {
+                                Column(Modifier.weight(1f)) {
+                                    Text(entry.optString("name"))
+                                    Text(entry.optString("error"), style = MaterialTheme.typography.bodySmall)
+                                }
+                                if (info.state.isFinished && data.optBoolean("removed") != true) {
+                                    TextButton(onClick = { KomoraDownloadWorker.retryFailures(context, job, entry.optInt("index")) }) { Text("재시도") }
+                                }
+                            }
+                        }
+                    }
                     Row {
                         if (!info.state.isFinished) TextButton(onClick = { manager.cancelWorkById(info.id) }) { Text("중지") }
                         if (data?.optBoolean("removed") != true && (info.state == WorkInfo.State.FAILED || info.state == WorkInfo.State.CANCELLED)) {

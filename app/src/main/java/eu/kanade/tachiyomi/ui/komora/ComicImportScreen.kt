@@ -43,12 +43,21 @@ import coil3.compose.AsyncImage
 import eu.kanade.presentation.util.Screen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import tachiyomi.domain.storage.service.StorageManager
 import tachiyomi.i18n.kmk.KMR
 import tachiyomi.presentation.core.i18n.stringResource
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+
+private data class ChapterInspection(val comic: ExtractedComic? = null, val error: String? = null)
+
+private fun suspectedIndex(title: String): Boolean = Regex("전편\\s*정리|링크\\s*(정리|모음)|회차\\s*정리|목차|전체\\s*모음").containsMatchIn(title)
 
 internal class ComicImportScreen(private val initialTarget: String? = null, private val initialTitle: String? = null) : Screen() {
 
@@ -65,6 +74,13 @@ internal class ComicImportScreen(private val initialTarget: String? = null, priv
         var chosen by remember { mutableStateOf<Set<String>>(emptySet()) }
         var chosenSeries by remember { mutableStateOf<Set<String>>(emptySet()) }
         var groups by remember { mutableStateOf<List<ComicSeries>>(emptyList()) }
+        var inspections by remember { mutableStateOf<Map<String, ChapterInspection>>(emptyMap()) }
+        var duplicates by remember { mutableStateOf<Set<String>>(emptySet()) }
+        var inspecting by remember { mutableStateOf(false) }
+        var showUrls by remember { mutableStateOf(false) }
+        var scanJob by remember { mutableStateOf<Job?>(null) }
+        var scanTotal by remember { mutableStateOf(0) }
+        var scanDone by remember { mutableStateOf(0) }
         var works by remember { mutableStateOf<List<String>>(emptyList()) }
         var target by remember { mutableStateOf(initialTarget) }
         var showWorks by remember { mutableStateOf(false) }
@@ -80,6 +96,56 @@ internal class ComicImportScreen(private val initialTarget: String? = null, priv
         var queueText by remember { mutableStateOf("") }
         var cover by remember { mutableStateOf<ByteArray?>(null) }
         val failure = stringResource(KMR.strings.komora_import_failed)
+
+        fun eligible(chapter: ComicChapter): Boolean =
+            chapter.url !in duplicates && !suspectedIndex(chapter.title) &&
+                inspections[chapter.url]?.comic?.images?.size?.let { it in 1..200 } == true
+
+        fun startInspection(result: ExtractedComic, candidates: List<ComicChapter>, destination: String?) {
+            scanJob?.cancel()
+            inspecting = true
+            chosen = emptySet()
+            duplicates = emptySet()
+            scanDone = 0
+            scanTotal = candidates.size
+            scanJob = scope.launch {
+                try {
+                    val stored = withContext(Dispatchers.IO) {
+                        if (destination == null) emptySet() else KomoraLibrary.origins(destination)
+                            .mapNotNull { runCatching { ComicExtractors.storedOriginIdentity(it) }.getOrNull() }.toSet()
+                    }
+                    duplicates = candidates.map { it.url }.filter { it in stored }.toSet()
+                    scanDone = duplicates.size
+                    // Reuse the main page and already inspected pages when switching destination.
+                    inspections = inspections + (result.sourceUrl to ChapterInspection(result))
+                    val pending = candidates.filter { it.url !in duplicates }
+                    coroutineScope {
+                        for (batch in pending.chunked(3)) {
+                            val tasks = batch.map { chapter ->
+                                async {
+                                    val cached = inspections[chapter.url]
+                                    val inspected = if (cached?.comic != null) cached else try {
+                                        ChapterInspection(importer.inspect(chapter.url))
+                                    } catch (e: CancellationException) { throw e }
+                                    catch (e: Exception) { ChapterInspection(error = e.message ?: "페이지 조회 실패") }
+                                    chapter.url to inspected
+                                }
+                            }
+                            for (task in tasks) {
+                                val (address, inspected) = task.await()
+                                inspections = inspections + (address to inspected)
+                                scanDone++
+                                val chapter = candidates.first { it.url == address }
+                                if (eligible(chapter)) chosen = chosen + address
+                            }
+                            delay(300)
+                        }
+                    }
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { error = e.message ?: "기존 회차 확인 실패" }
+                finally { inspecting = false }
+            }
+        }
 
         LaunchedEffect(comic) {
             cover = null
@@ -101,7 +167,7 @@ internal class ComicImportScreen(private val initialTarget: String? = null, priv
                 confirmButton = { TextButton(onClick = { error = null }) { Text("확인") } },
             )
         }
-        BackHandler(busy) { job?.cancel() }
+        BackHandler(busy || inspecting) { if (busy) job?.cancel() else scanJob?.cancel() }
         queued?.let { message ->
             AlertDialog(
                 onDismissRequest = { queued = null; navigator.pop() },
@@ -127,7 +193,7 @@ internal class ComicImportScreen(private val initialTarget: String? = null, priv
         }
         Scaffold(topBar = {
             AppBar(title = if (initialTarget == null) "작품 추가" else "회차 추가", subtitle = DCtoonSource.NAME,
-                navigateUp = { if (busy) job?.cancel() else navigator.pop() },
+                navigateUp = { if (busy) job?.cancel() else if (inspecting) scanJob?.cancel() else navigator.pop() },
                 actions = {
                     IconButton(onClick = { navigator.push(KomoraDownloadScreen()) }) { Icon(Icons.Outlined.Download, "다운로드 관리") }
                     IconButton(onClick = { settings = true }) { Icon(Icons.Outlined.Settings, "다운로드 설정") }
@@ -144,20 +210,23 @@ internal class ComicImportScreen(private val initialTarget: String? = null, priv
                         value = url,
                         onValueChange = {
                             url = it
+                            scanJob?.cancel()
                             comic = null
                             error = null
                         },
                         label = { Text(stringResource(KMR.strings.komora_import_url)) },
                         modifier = Modifier.fillMaxWidth(),
-                        enabled = !busy,
+                        enabled = !busy && !inspecting,
                         singleLine = true,
                     )
                     Button(
-                        enabled = !busy && url.isNotBlank(),
+                        enabled = !busy && !inspecting && url.isNotBlank(),
                         onClick = {
                             busy = true
                             error = null
                             comic = null
+                            inspections = emptyMap()
+                            duplicates = emptySet()
                             job = scope.launch {
                                 try {
                                     val result = importer.analyze(url, if (initialTarget == null) DCtoonComicExtractor else null)
@@ -169,13 +238,14 @@ internal class ComicImportScreen(private val initialTarget: String? = null, priv
                                         }
                                     }
                                     chosenSeries = groups.map { it.id }.toSet()
-                                    chapters = sortedComicChapters(groups.flatMap { it.chapters })
-                                    chosen = chapters.map { it.url }.toSet()
+                                    chapters = if (groups.isEmpty()) listOf(ComicChapter(result.sourceUrl, result.title, chapterName(result.title) ?: result.title)) else sortedComicChapters(groups.flatMap { it.chapters }).filterNot { result.isIndex && it.url == result.sourceUrl }
+                                    chosen = emptySet()
                                     works = importer.works()
                                     target = initialTarget
                                     showPages = false
                                     selected = result.images.toSet()
                                     comic = result
+                                    startInspection(result, chapters, target)
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (e: Exception) {
@@ -206,6 +276,11 @@ internal class ComicImportScreen(private val initialTarget: String? = null, priv
                         }
                     }) { Text("일괄 가져오기 실행") }
                     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (inspecting) {
+                        Text("회차 분석: $scanDone / $scanTotal")
+                        LinearProgressIndicator(progress = { if (scanTotal == 0) 0f else (scanDone.toFloat() / scanTotal).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                        TextButton(onClick = { scanJob?.cancel() }) { Text("분석 중지") }
+                    }
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
                 comic?.let { result ->
@@ -237,30 +312,30 @@ internal class ComicImportScreen(private val initialTarget: String? = null, priv
                                 Text(stringResource(KMR.strings.komora_clear_all))
                             }
                         }
-                        TextButton(enabled = !busy && initialTarget == null, onClick = { showWorks = !showWorks }) {
+                        TextButton(enabled = !busy && !inspecting && initialTarget == null, onClick = { showWorks = !showWorks }) {
                             Text(target ?: "신규 작품으로 저장 / 기존 작품 선택")
                         }
                         if (showWorks) {
-                            TextButton(onClick = { target = null; showWorks = false }) { Text("신규 작품") }
+                            TextButton(enabled = !inspecting, onClick = { target = null; showWorks = false; startInspection(result, chapters, null) }) { Text("신규 작품") }
                             works.forEach { work ->
-                                TextButton(onClick = { target = work; showWorks = false }) { Text(work) }
+                                TextButton(enabled = !inspecting, onClick = { target = work; showWorks = false; startInspection(result, chapters, work) }) { Text(work) }
                             }
                         }
                         if (groups.isNotEmpty()) {
                             fun selectGroups(ids: Set<String>) {
                                 val previous = chapters.associateBy { it.url }
                                 chosenSeries = ids
-                                chapters = sortedComicChapters(groups.filter { it.id in ids }.flatMap { it.chapters }).map { previous[it.url] ?: it }
-                                chosen = chapters.map { it.url }.toSet()
+                                chapters = sortedComicChapters(groups.filter { it.id in ids }.flatMap { it.chapters }).filterNot { result.isIndex && it.url == result.sourceUrl }.map { previous[it.url] ?: it }
+                                startInspection(result, chapters, target)
                             }
                             Text("시리즈 선택", style = MaterialTheme.typography.titleMedium)
                             Row {
-                                TextButton(onClick = { selectGroups(groups.map { it.id }.toSet()) }) { Text("전체 시리즈 선택") }
-                                TextButton(onClick = { selectGroups(emptySet()) }) { Text("전체 해제") }
+                                TextButton(enabled = !inspecting, onClick = { selectGroups(groups.map { it.id }.toSet()) }) { Text("전체 시리즈 선택") }
+                                TextButton(enabled = !inspecting, onClick = { selectGroups(emptySet()) }) { Text("전체 해제") }
                             }
                             groups.forEach { group ->
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Checkbox(checked = group.id in chosenSeries, onCheckedChange = { checked ->
+                                    Checkbox(checked = group.id in chosenSeries, enabled = !inspecting, onCheckedChange = { checked ->
                                         selectGroups(if (checked) chosenSeries + group.id else chosenSeries - group.id)
                                     })
                                     Text(group.title + " (" + group.chapters.size + "개)", Modifier.weight(1f))
@@ -271,22 +346,21 @@ internal class ComicImportScreen(private val initialTarget: String? = null, priv
                             }
                         }
                         if (chapters.isNotEmpty()) {
-                            Text("회차: " + chosen.size + " / " + chapters.size)
+                            Text("회차: " + chosen.size + " / " + chapters.size + " · 기존 " + duplicates.size + "개")
                             Row {
-                                TextButton(enabled = !busy, onClick = { chosen = chapters.map { it.url }.toSet() }) { Text("전체 회차 선택") }
-                                TextButton(enabled = !busy, onClick = { chosen = emptySet() }) { Text("전체 해제") }
+                                TextButton(enabled = !busy && !inspecting, onClick = { chosen = chapters.filter(::eligible).map { it.url }.toSet() }) { Text("신규만 선택") }
+                                TextButton(enabled = !busy && !inspecting, onClick = { chosen = emptySet() }) { Text("전체 해제") }
+                                TextButton(onClick = { showUrls = !showUrls }) { Text(if (showUrls) "URL 숨기기" else "URL 표시") }
                             }
                         }
                         Button(
-                            enabled = !busy && title.isNotBlank() && (if (groups.isEmpty()) !result.isIndex && selected.isNotEmpty() else chosen.isNotEmpty()),
+                            enabled = !busy && !inspecting && title.isNotBlank() && chosen.isNotEmpty() && (result.sourceUrl !in chosen || selected.isNotEmpty() || inspections[result.sourceUrl]?.comic == null),
                             onClick = {
                                 try {
-                                    val entries = if (groups.isEmpty()) {
-                                        listOf(ImportEntry(result.sourceUrl, chapterName(result.title) ?: "Chapter 1", selected.toList()))
-                                    } else {
-                                        chapters.filter { it.url in chosen }.map { entry ->
-                                            ImportEntry(entry.url, entry.name, selected.toList().takeIf { ComicExtractors.canonicalUrl(entry.url) == result.sourceUrl })
-                                        }
+                                    val entries = chapters.filter { it.url in chosen }.map { entry ->
+                                        val inspected = inspections[entry.url]?.comic
+                                        val pages = if (entry.url == result.sourceUrl) selected.toList() else inspected?.images
+                                        ImportEntry(entry.url, entry.name, pages, inspected?.resolvedUrl, inspected?.title, selectedPages = entry.url == result.sourceUrl && pages?.toSet() != result.images.toSet())
                                     }
                                     KomoraDownloadWorker.enqueue(context, entries, title, target, group = true, parallelism = parallelism,
                                         coverUrl = result.cover.takeIf { result.isIndex }, coverReferrer = result.resolvedUrl.takeIf { result.isIndex })
@@ -299,10 +373,11 @@ internal class ComicImportScreen(private val initialTarget: String? = null, priv
                         ) { Text("다운로드") }
                     }
                     itemsIndexed(chapters, key = { _, chapter -> chapter.url }) { index, chapter ->
+                        Column {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(
                                 checked = chapter.url in chosen,
-                                enabled = !busy,
+                                enabled = !busy && !inspecting && chapter.url !in duplicates,
                                 onCheckedChange = { checked -> chosen = if (checked) chosen + chapter.url else chosen - chapter.url },
                             )
                             OutlinedTextField(
@@ -313,6 +388,20 @@ internal class ComicImportScreen(private val initialTarget: String? = null, priv
                                 modifier = Modifier.weight(1f),
                                 singleLine = true,
                             )
+                        }
+                        val inspected = inspections[chapter.url]
+                        val count = inspected?.comic?.images?.size
+                        val message = when {
+                            chapter.url in duplicates -> "이미 다운로드됨"
+                            inspected?.error != null -> "페이지 조회 실패: " + inspected.error
+                            count == null -> if (inspecting) "분석 대기" else "미검사"
+                            count == 0 -> "이미지 0개"
+                            count > 200 -> "이미지 " + count + "개 · 제한 초과"
+                            else -> "이미지 " + count + "개" + if (suspectedIndex(chapter.title)) " · 목차 의심" else ""
+                        }
+                        Text(message, style = MaterialTheme.typography.bodySmall,
+                            color = if (chapter.url in duplicates || count == 0 || inspected?.error != null || suspectedIndex(chapter.title)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (showUrls) Text(chapter.url, style = MaterialTheme.typography.bodySmall)
                         }
                     }
                     if (!result.isIndex) item { TextButton(onClick = { showPages = !showPages }) { Text(if (showPages) "이미지 목록 접기" else "현재 게시글 이미지 펼치기 (${result.images.size})") } }

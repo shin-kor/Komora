@@ -28,7 +28,9 @@ internal object DCtoonComicExtractor : ComicExtractor {
         return super.canonicalUrl(url)
     }
 
-    override fun extract(sourceUrl: String, document: Document): ExtractedComic {
+    override fun extract(sourceUrl: String, document: Document): ExtractedComic = extractPage(sourceUrl, document, true)
+
+    fun extractPage(sourceUrl: String, document: Document, discoverSeries: Boolean): ExtractedComic {
         val images = document.select(".write_div img, .writing_view_box img, .thum-txtin img, .gallview_contents .write_div img")
             .mapNotNull { image ->
                 if (image.hasClass("written_dccon")) return@mapNotNull null
@@ -38,9 +40,9 @@ internal object DCtoonComicExtractor : ComicExtractor {
             }.distinct()
         val title = document.selectFirst(".title_subject, .tit_subject")?.text()
             ?.takeIf { it.isNotBlank() } ?: document.title()
-        val groups = seriesGroups(document)
+        val groups = if (discoverSeries) seriesGroups(document) else emptyList()
         val linked = groups.flatMap { it.chapters }
-        val isIndex = linked.isNotEmpty() && (Regex("링크\\s*(정리|모음)|회차\\s*정리|목차|전체\\s*모음").containsMatchIn(title) || images.isEmpty() || (chapterName(title) == null && linked.none { canonicalUrl(it.url) == canonicalUrl(sourceUrl) }))
+        val isIndex = linked.isNotEmpty() && (Regex("링크\\s*(정리|모음)|회차\\s*정리|목차|전체\\s*모음").containsMatchIn(title) || images.isEmpty())
         return ExtractedComic(
             source = source,
             sourceUrl = sourceUrl,

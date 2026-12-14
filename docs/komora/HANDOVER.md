@@ -51,3 +51,6 @@
 
 ## DCtoon multi-series / index posts
 - User-selectable series, index excluded from chapters; optional representative cover for new works; missing and overlapping number warnings; canonical URL dedup and numeric sorting. Same chapter label with different URL has separate suffixed folder. Index without images allowed. Desktop fallback on index analysis; mobile markup not verified. Automated tests and Atoon paused.
+
+## Shallow per-chapter inspection and failure isolation
+- Main page discovers direct series only. Compare canonical URLs with selected work before inspecting new chapter HTML in batches of three; 300ms between batches. Reuse extracted main page and inspected image URLs/referrer, no recursive series discovery or image byte retrieval except optional preview. Default deselect duplicates, suspected indexes, zero images, failed or uninspected pages. User can opt in to nonduplicate candidates. Destination/series changes recompute. Download queue skips duplicate URLs before network, accepts selected index body images, continues after per-entry failure, persists failure list and supports individual retry. Cached URL fallback refreshes HTML once. Existing retry history retained. Automated tests paused; live site and device checks required.
