@@ -42,6 +42,7 @@ import cafe.adriel.voyager.navigator.currentOrThrow
 import coil3.compose.AsyncImage
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.util.Screen
+import eu.kanade.tachiyomi.ui.webview.WebViewScreen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import tachiyomi.presentation.core.components.material.Scaffold
@@ -87,6 +88,9 @@ internal class AtoonMainScreen : Screen() {
         Scaffold(topBar = {
             AppBar(title = "Atoon", navigateUp = { navigator.pop() }, actions = {
                 IconButton(enabled = !busy, onClick = { fetch(true) }) { Icon(Icons.Outlined.Refresh, "새로고침") }
+                TextButton(onClick = {
+                    navigator.push(WebViewScreen(url = AtoonSettings.baseUrl(context), initialTitle = "Atoon"))
+                }) { Text("WebView") }
                 IconButton(onClick = { navigator.push(AtoonSettingsScreen()) }) { Icon(Icons.Outlined.Settings, "설정") }
             })
         }) { padding ->
