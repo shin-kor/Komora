@@ -27,6 +27,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.paging.PagingData
+import androidx.paging.LoadState
+import androidx.paging.LoadStates
 import androidx.paging.compose.collectAsLazyPagingItems
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
@@ -83,7 +85,7 @@ internal class DCtoonWorksScreen : Screen() {
                 Injekt.get<MangaRepository>().getLibraryMangaAsFlow().collectLatest { library ->
                     works = withContext(Dispatchers.IO) {
                         library.distinctBy { it.id }.filter { entry ->
-                            entry.manga.source == 0L && KomoraLibrary.origins(entry.manga.url).any { url ->
+                            entry.manga.source == 0L && KomoraLibrary.catalogueOrigins(entry.manga.url).any { url ->
                                 runCatching { DCtoonComicExtractor.supports(URI(url).host.orEmpty().lowercase()) }.getOrDefault(false)
                             }
                         }.sortedBy { it.manga.title.lowercase() }
@@ -108,7 +110,15 @@ internal class DCtoonWorksScreen : Screen() {
             }.let { if (descending && sort != 6) it.reversed() else it }
         }
         val paging = remember(ordered) {
-            flowOf(PagingData.from(ordered.map { MutableStateFlow<Pair<Manga, RaisedSearchMetadata?>>(it.manga to null) as StateFlow<Pair<Manga, RaisedSearchMetadata?>> }))
+            val complete = LoadStates(
+                refresh = LoadState.NotLoading(false),
+                prepend = LoadState.NotLoading(true),
+                append = LoadState.NotLoading(true),
+            )
+            flowOf(PagingData.from(
+                data = ordered.map { MutableStateFlow<Pair<Manga, RaisedSearchMetadata?>>(it.manga to null) as StateFlow<Pair<Manga, RaisedSearchMetadata?>> },
+                sourceLoadStates = complete,
+            ))
         }.collectAsLazyPagingItems()
         val columns = if (LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE) libraryPrefs.landscapeColumns().get() else libraryPrefs.portraitColumns().get()
         fun navigateUp() {

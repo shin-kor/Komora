@@ -33,6 +33,22 @@ internal object KomoraLibrary {
         return manga.id
     }
 
+    suspend fun catalogueOrigins(work: String): List<String> = withContext(Dispatchers.IO) {
+        val folder = Injekt.get<StorageManager>().getLocalSourceDirectory()?.findFile(work)
+            ?.takeIf { it.isDirectory } ?: return@withContext emptyList()
+        val identity = folder.findFile(".komora-catalogue.txt")?.let { file ->
+            runCatching { file.openInputStream().bufferedReader().use { it.readText().trim() } }.getOrNull()
+        }
+        val rootWeb = folder.findFile("ComicInfo.xml")?.let { file ->
+            runCatching {
+                file.openInputStream().bufferedReader().use {
+                    org.jsoup.Jsoup.parse(it.readText(), "", org.jsoup.parser.Parser.xmlParser()).selectFirst("Web")?.text()
+                }
+            }.getOrNull()
+        }
+        (origins(work) + listOfNotNull(identity, rootWeb)).distinct()
+    }
+
     suspend fun origins(work: String): List<String> = withContext(Dispatchers.IO) {
         val folder = Injekt.get<StorageManager>().getLocalSourceDirectory()?.findFile(work)
             ?.takeIf { it.isDirectory } ?: return@withContext emptyList()

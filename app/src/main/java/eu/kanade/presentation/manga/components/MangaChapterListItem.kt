@@ -1,7 +1,15 @@
 package eu.kanade.presentation.manga.components
 
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.material.icons.outlined.DragHandle
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.rememberUpdatedState
@@ -74,6 +82,8 @@ fun MangaChapterListItem(
     modifier: Modifier = Modifier,
     onReorder: ((Int) -> Unit)? = null,
     onReorderScroll: ((Float) -> Float)? = null,
+    showDownloadIndicator: Boolean = true,
+    onDragPreview: ((Int) -> Unit)? = null,
 ) {
     // KMK -->
     val swipeBackground = MaterialTheme.colorScheme.primaryContainer
@@ -103,8 +113,22 @@ fun MangaChapterListItem(
 
     val reorder by rememberUpdatedState(onReorder)
     val reorderScroll by rememberUpdatedState(onReorderScroll)
+    val preview by rememberUpdatedState(onDragPreview)
+    val haptic = LocalHapticFeedback.current
+    var dragging by remember { mutableStateOf(false) }
+    var translation by remember { mutableFloatStateOf(0f) }
+    var rowHeight by remember { mutableIntStateOf(0) }
     SwipeableActionsBox(
-        modifier = modifier.clipToBounds(),
+        modifier = modifier
+            .zIndex(if (dragging) 1f else 0f)
+            .graphicsLayer {
+                translationY = translation
+                shadowElevation = if (dragging) 8.dp.toPx() else 0f
+                scaleX = if (dragging) 1.02f else 1f
+                scaleY = if (dragging) 1.02f else 1f
+            }
+            .onSizeChanged { rowHeight = it.height }
+            .clipToBounds(),
         startActions = if (onReorder == null) listOfNotNull(swipeStart) else emptyList(),
         endActions = if (onReorder == null) listOfNotNull(swipeEnd) else emptyList(),
         swipeThreshold = swipeActionThreshold,
@@ -112,7 +136,8 @@ fun MangaChapterListItem(
     ) {
         Row(
             modifier = Modifier
-                .selectedBackground(selected)
+                .background(if (dragging) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                .selectedBackground(selected && !dragging)
                 .combinedClickable(
                     onClick = onClick,
                     onLongClick = onLongClick,
@@ -126,18 +151,38 @@ fun MangaChapterListItem(
                     modifier = Modifier.size(40.dp).pointerInput(Unit) {
                         var distance = 0f
                         var steps = 0
-                        val threshold = 56.dp.toPx()
-                        detectVerticalDragGestures(
-                            onDragStart = { distance = 0f; steps = 0 },
-                            onVerticalDrag = { change, amount ->
-                                change.consume()
-                                distance += amount
-                                while (distance >= threshold) { steps++; distance -= threshold }
-                                while (distance <= -threshold) { steps--; distance += threshold }
-                                if (kotlin.math.abs(steps) > 2) reorderScroll?.invoke(amount)
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = {
+                                distance = 0f
+                                steps = 0
+                                dragging = true
+                                translation = 0f
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                preview?.invoke(0)
                             },
-                            onDragEnd = { if (steps != 0) reorder?.invoke(steps) },
-                            onDragCancel = {},
+                            onDrag = { change, amount ->
+                                change.consume()
+                                val threshold = rowHeight.toFloat().coerceAtLeast(48.dp.toPx())
+                                distance += amount.y
+                                val next = (distance / threshold).toInt()
+                                if (next != steps) {
+                                    steps = next
+                                    preview?.invoke(steps)
+                                }
+                                translation = distance.coerceIn(-threshold, threshold)
+                                if (kotlin.math.abs(steps) > 2) reorderScroll?.invoke(amount.y)
+                            },
+                            onDragEnd = {
+                                dragging = false
+                                translation = 0f
+                                preview?.invoke(Int.MIN_VALUE)
+                                if (steps != 0) reorder?.invoke(steps)
+                            },
+                            onDragCancel = {
+                                dragging = false
+                                translation = 0f
+                                preview?.invoke(Int.MIN_VALUE)
+                            },
                         )
                     },
                 )
@@ -230,7 +275,7 @@ fun MangaChapterListItem(
                 }
             }
 
-            ChapterDownloadIndicator(
+            if (showDownloadIndicator) ChapterDownloadIndicator(
                 enabled = downloadIndicatorEnabled,
                 modifier = Modifier.padding(start = 4.dp),
                 downloadStateProvider = downloadStateProvider,

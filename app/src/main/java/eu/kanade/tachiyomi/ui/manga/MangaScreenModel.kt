@@ -127,6 +127,7 @@ import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.chapter.model.ChapterUpdate
 import tachiyomi.domain.chapter.repository.ChapterRepository
 import eu.kanade.tachiyomi.ui.komora.KomoraDownloadWorker
+import eu.kanade.tachiyomi.ui.komora.KomoraStorage
 import tachiyomi.domain.chapter.model.NoChaptersException
 import tachiyomi.domain.chapter.service.calculateChapterGap
 import tachiyomi.domain.chapter.service.getChapterSort
@@ -1479,6 +1480,12 @@ class MangaScreenModel(
         screenModelScope.launchNonCancellable {
             try {
                 successState?.let { state ->
+                    if (state.source.isLocal()) {
+                        KomoraDownloadWorker.exclusive {
+                            KomoraStorage.deleteFromDetail(state.manga.url, chapters)
+                        }
+                        return@launchNonCancellable
+                    }
                     // KMK -->
                     if (state.source.id == MERGED_SOURCE_ID) {
                         chapters.groupBy { it.mangaId }.forEach { map ->
@@ -1521,8 +1528,11 @@ class MangaScreenModel(
                         // KMK <--
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Throwable) {
                 logcat(LogPriority.ERROR, e)
+                snackbarHostState.showSnackbar(e.message ?: "회차 삭제 실패")
             }
         }
     }

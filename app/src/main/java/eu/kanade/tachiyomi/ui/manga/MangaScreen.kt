@@ -12,6 +12,9 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -522,7 +525,21 @@ class MangaScreen(
                 )
             }
             is MangaScreenModel.Dialog.DeleteChapters -> {
-                DeleteChaptersDialog(
+                if (successState.source.id == 0L) {
+                    AlertDialog(
+                        onDismissRequest = onDismissRequest,
+                        title = { Text("회차 삭제") },
+                        text = { Text("선택한 ${dialog.chapters.size}개 회차의 로컬 파일과 회차 정보를 삭제하시겠습니까? 작품은 유지됩니다.") },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                onDismissRequest()
+                                screenModel.toggleAllSelection(false)
+                                screenModel.deleteChapters(dialog.chapters)
+                            }) { Text("삭제") }
+                        },
+                        dismissButton = { TextButton(onClick = onDismissRequest) { Text("취소") } },
+                    )
+                } else DeleteChaptersDialog(
                     onDismissRequest = onDismissRequest,
                     onConfirm = {
                         screenModel.toggleAllSelection(false)

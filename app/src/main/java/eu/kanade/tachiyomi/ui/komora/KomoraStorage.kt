@@ -252,6 +252,48 @@ internal object KomoraStorage {
         "${selected.size}개 회차 삭제 / 복구 백업: $recovery"
     }
 
+    suspend fun deleteFromDetail(source: String, selected: List<tachiyomi.domain.chapter.model.Chapter>) = mutation.withLock {
+        withContext(NonCancellable + Dispatchers.IO) {
+            require(selected.isNotEmpty())
+            val folder = work(source)
+            val manga = Injekt.get<MangaRepository>().getMangaByUrlAndSourceId(source, LocalSource.ID) ?: error("작품이 없습니다.")
+            val repository = Injekt.get<ChapterRepository>()
+            val current = repository.getChapterByMangaId(manga.id).associateBy { it.id }
+            val entries = selected.distinctBy { it.id }.map { chapter ->
+                val actual = current[chapter.id] ?: error("회차 목록이 변경되었습니다.")
+                require(actual.url == chapter.url && actual.url.startsWith("$source/")) { "회차 경로가 올바르지 않습니다." }
+                val name = safeName(actual.url.substringAfter('/'))
+                val file = folder.findFile(name) ?: error("회차 파일이 없습니다: $name")
+                val metadata = if (file.isDirectory) runCatching { info(file) }.getOrNull() else null
+                Triple(actual, file, metadata?.selectFirst("Web")?.text()?.takeIf { it.isNotBlank() })
+            }
+            // Preserve source classification independently from the chapter duplicate markers.
+            val identity = KomoraLibrary.catalogueOrigins(source).firstOrNull()
+            if (identity != null && folder.findFile(".komora-catalogue.txt") == null) {
+                val file = folder.createFile(".komora-catalogue.txt") ?: error("작품 출처 저장 실패")
+                file.openOutputStream().use { it.write(identity.toByteArray()) }
+            }
+            for ((chapter, file, origin) in entries) {
+                check(file.delete()) { "${chapter.name}: 파일 삭제 실패" }
+                check(folder.findFile(chapter.url.substringAfter('/')) == null) { "${chapter.name}: 파일이 남아 있습니다." }
+                val identityUrl = origin?.let { runCatching { ComicExtractors.storedOriginIdentity(it) }.getOrNull() }
+                val remaining = repository.getChapterByMangaId(manga.id).filter { it.id != chapter.id }
+                children(folder).filter {
+                    it.name.orEmpty().let { name -> name == ".komora-source.txt" || (name.startsWith(".komora-source-") && name.endsWith(".txt")) }
+                }.forEach { marker ->
+                    val markerUrl = runCatching {
+                        ComicExtractors.storedOriginIdentity(marker.openInputStream().bufferedReader().use { it.readText().trim() })
+                    }.getOrNull()
+                    if ((identityUrl != null && markerUrl == identityUrl) || remaining.isEmpty()) {
+                        check(marker.delete()) { "회차 원본 주소 정리 실패" }
+                    }
+                }
+                repository.removeChaptersWithIds(listOf(chapter.id))
+                check(repository.getChapterById(chapter.id) == null) { "회차 DB 정리 실패" }
+            }
+        }
+    }
+
     private suspend fun removeOriginal(source: String, chapter: StoredChapter) {
         val folder = work(source)
         val entry = folder.findFile(safeName(chapter.folder)) ?: error("회차가 없습니다.")

@@ -433,6 +433,7 @@ private fun MangaScreenSmallImpl(
 ) {
     val chapterListState = rememberLazyListState()
 
+    var dragPreview by remember(state.manga.id) { mutableStateOf<Pair<Long, Int>?>(null) }
     val (chapters, listItem, isAnySelected) = remember(state) {
         Triple(
             first = state.processedChapters,
@@ -799,7 +800,8 @@ private fun MangaScreenSmallImpl(
                     sharedChapterItems(
                         manga = state.manga,
                         mergedData = state.mergedData,
-                        chapters = listItem,
+                        chapters = previewChapterOrder(listItem, dragPreview),
+                        onDragPreview = { id, delta -> dragPreview = if (delta == Int.MIN_VALUE) null else id to delta },
                         isAnyChapterSelected = chapters.fastAny { it.selected },
                         chapterListState = chapterListState,
                         onKomoraMove = onKomoraMove,
@@ -899,6 +901,7 @@ private fun MangaScreenLargeImpl(
 ) {
     val layoutDirection = LocalLayoutDirection.current
     val density = LocalDensity.current
+    var dragPreview by remember(state.manga.id) { mutableStateOf<Pair<Long, Int>?>(null) }
 
     val (chapters, listItem, isAnySelected) = remember(state) {
         Triple(
@@ -1240,7 +1243,8 @@ private fun MangaScreenLargeImpl(
                             sharedChapterItems(
                                 manga = state.manga,
                                 mergedData = state.mergedData,
-                                chapters = listItem,
+                                chapters = previewChapterOrder(listItem, dragPreview),
+                        onDragPreview = { id, delta -> dragPreview = if (delta == Int.MIN_VALUE) null else id to delta },
                                 isAnyChapterSelected = chapters.fastAny { it.selected },
                         chapterListState = chapterListState,
                         onKomoraMove = onKomoraMove,
@@ -1304,6 +1308,17 @@ private fun SharedMangaBottomActionMenu(
     )
 }
 
+private fun previewChapterOrder(chapters: List<ChapterList>, preview: Pair<Long, Int>?): List<ChapterList> {
+    if (preview == null || preview.second == 0) return chapters
+    val rows = chapters.filterIsInstance<ChapterList.Item>().toMutableList()
+    val from = rows.indexOfFirst { it.id == preview.first }
+    if (from < 0) return chapters
+    val to = (from + preview.second).coerceIn(0, rows.lastIndex)
+    if (from == to) return chapters
+    rows.add(to, rows.removeAt(from))
+    return rows
+}
+
 private fun LazyListScope.sharedChapterItems(
     manga: Manga,
     mergedData: MergedMangaData?,
@@ -1311,6 +1326,7 @@ private fun LazyListScope.sharedChapterItems(
     isAnyChapterSelected: Boolean,
     chapterListState: LazyListState,
     onKomoraMove: ((Long, Int) -> Unit)?,
+    onDragPreview: (Long, Int) -> Unit,
     chapterSwipeStartAction: LibraryPreferences.ChapterSwipeAction,
     chapterSwipeEndAction: LibraryPreferences.ChapterSwipeAction,
     // SY -->
@@ -1380,6 +1396,9 @@ private fun LazyListScope.sharedChapterItems(
                     read = item.chapter.read,
                     bookmark = item.chapter.bookmark,
                     selected = item.selected,
+                    modifier = Modifier.animateItem(),
+                    showDownloadIndicator = !(mergedData?.manga?.get(item.chapter.mangaId) ?: manga).isLocal(),
+                    onDragPreview = { delta -> onDragPreview(item.id, delta) },
                     onReorder = if (isAnyChapterSelected && manga.isLocal() && onKomoraMove != null) {
                         { delta -> onKomoraMove(item.id, delta) }
                     } else null,
