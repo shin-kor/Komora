@@ -1,6 +1,8 @@
 package eu.kanade.tachiyomi.ui.komora.atoon
 
 import eu.kanade.tachiyomi.network.NetworkHelper
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
@@ -17,14 +19,36 @@ internal class AtoonCatalogueProvider(override val baseUrl: String) : AtoonProvi
         require(url.scheme == origin.scheme && url.host == origin.host && url.port == origin.port)
         AtoonDiagnostics.add("GET $url (OkHttp)")
         val request = Request.Builder().url(url).build()
-        return client.newCall(request).execute().use { response ->
+        val direct = try {
+            client.newCall(request).execute().use { response ->
             AtoonDiagnostics.add("HTTP ${response.code}; final URL: ${response.request.url}; protocol: ${response.protocol}; content-type: ${response.header("Content-Type")}")
             AtoonDiagnostics.add("User-Agent: ${response.request.header("User-Agent") ?: "(none)"}")
             check(response.isSuccessful) { "목록 조회 실패: HTTP ${response.code}" }
             val html = checkNotNull(response.body).string()
             AtoonDiagnostics.add("HTML chars: ${html.length}")
             parse(html, response.request.url.toString())
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AtoonDiagnostics.add("OkHttp failed: ${e.javaClass.simpleName}: ${e.message}")
+            null
         }
+        if (direct != null && direct.comics.isNotEmpty()) {
+            AtoonDiagnostics.add("Catalogue source: OkHttp")
+            return direct
+        }
+        AtoonDiagnostics.add("OkHttp catalogue empty or unavailable; trying WebView")
+        val rendered = try {
+            AtoonWebCatalogue.load(url.toString())
+        } catch (e: TimeoutCancellationException) {
+            AtoonDiagnostics.add("WebView catalogue timeout (30s)")
+            error("WebView 작품 목록 생성 시간 초과 (30초)")
+        }
+        val result = parse(rendered.html, rendered.url)
+        AtoonDiagnostics.add("Catalogue source: WebView; works: ${result.comics.size}")
+        check(result.comics.isNotEmpty()) { "WebView에서도 작품을 추출하지 못했습니다." }
+        return result
     }
 
     override suspend fun detail(comic: AtoonComic, cursor: String?): AtoonDetailPage =
