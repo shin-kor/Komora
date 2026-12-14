@@ -47,6 +47,7 @@ import coil3.compose.AsyncImage
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.ui.webview.WebViewScreen
+import eu.kanade.tachiyomi.ui.manga.MangaScreen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -79,6 +80,25 @@ internal class AtoonMainScreen : Screen() {
         var previewComic by remember { mutableStateOf<AtoonComic?>(null) }
         var busy by remember { mutableStateOf(false) }
         var error by remember { mutableStateOf<String?>(null) }
+        var opening by remember { mutableStateOf(false) }
+        fun openComic(comic: AtoonComic) {
+            if (opening) return
+            opening = true
+            savedIndex = state.firstVisibleItemIndex
+            savedOffset = state.firstVisibleItemScrollOffset
+            scope.launch {
+                try {
+                    val (manga, _) = ensureAtoonChapter(comic)
+                    navigator.push(MangaScreen(manga.id, fromSource = true))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    error = e.message ?: "작품 열기 실패"
+                } finally {
+                    opening = false
+                }
+            }
+        }
         fun fetch(reset: Boolean) {
             if (busy || (!reset && runtime.cursor == null)) return
             AtoonDiagnostics.add("UI refresh=$reset; current rows=${runtime.rows.size}; cursor=${runtime.cursor}")
@@ -167,11 +187,7 @@ internal class AtoonMainScreen : Screen() {
                                     contentDescription = "표지",
                                     modifier = Modifier.width(88.dp).height(132.dp).clip(RoundedCornerShape(4.dp))
                                         .combinedClickable(
-                                            onClick = {
-                                                savedIndex = state.firstVisibleItemIndex
-                                                savedOffset = state.firstVisibleItemScrollOffset
-                                                navigator.push(AtoonDetailScreen(comic.toonId))
-                                            },
+                                            onClick = { openComic(comic) },
                                             onLongClick = { previewComic = comic },
                                         ),
                                     contentScale = ContentScale.Fit,
@@ -183,7 +199,7 @@ internal class AtoonMainScreen : Screen() {
                                         }
                                     },
                                 )
-                                Column(Modifier.weight(1f).combinedClickable(onClick = { savedIndex = state.firstVisibleItemIndex; savedOffset = state.firstVisibleItemScrollOffset; navigator.push(AtoonDetailScreen(comic.toonId)) })) {
+                                Column(Modifier.weight(1f).combinedClickable(onClick = { openComic(comic) })) {
                                     Text(comic.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                     Text(comic.authors.joinToString(", "), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(listOf(comic.language, comic.category, comic.date).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
