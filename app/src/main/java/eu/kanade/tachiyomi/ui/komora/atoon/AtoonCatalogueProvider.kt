@@ -58,10 +58,20 @@ internal class AtoonCatalogueProvider(override val baseUrl: String) : AtoonProvi
     override suspend fun image(url: String, referer: String): ByteArray {
         val target = checkNotNull(url.toHttpUrlOrNull()) { "Invalid image URL" }
         require(target.isHttps) { "HTTPS image URL required" }
-        AtoonDiagnostics.add("Image GET: $target (OkHttp)")
-        val request = Request.Builder().url(target).build()
+        val sourcePage = referer.toHttpUrlOrNull()
+        val referrer = sourcePage?.takeIf { it.isHttps && it.host == origin.host && it.port == origin.port }
+            ?.let { "${it.scheme}://${it.host}${if (it.port == 443) "" else ":${it.port}"}/" }
+        val request = Request.Builder().url(target)
+            .header("Accept", "image/avif,image/webp,image/png,image/jpeg,image/*;q=0.8")
+            .apply { if (referrer != null) header("Referer", referrer) }
+            .build()
+        AtoonDiagnostics.add("Image GET: $target (OkHttp); Referer: $referrer")
         return client.newCall(request).execute().use { response ->
             AtoonDiagnostics.add("Image HTTP ${response.code}; final URL: ${response.request.url}; content-type: ${response.header("Content-Type")}")
+            AtoonDiagnostics.add("Image request Accept: ${response.request.header("Accept")}; Referer: ${response.request.header("Referer")}; User-Agent: ${response.request.header("User-Agent")}; protocol: ${response.protocol}")
+            if (!response.isSuccessful) {
+                AtoonDiagnostics.add("Image error response: ${response.code} ${response.message}; content-length: ${response.header("Content-Length")}; server: ${response.header("Server")}")
+            }
             check(response.isSuccessful) { "Image HTTP ${response.code}" }
             val body = checkNotNull(response.body)
             val maxBytes = 16L * 1024 * 1024
