@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.ui.komora.atoon
 
 import android.content.Context
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -90,7 +91,7 @@ internal class AtoonRepository private constructor(private val context: Context)
     suspend fun previewSamples(detail: AtoonWorkDetail): List<AtoonImage> = withContext(Dispatchers.IO) {
         val available = detail.previews.filter { it.index > 0 }.distinctBy { it.index }
         available.shuffled(kotlin.random.Random(detail.comic.toonId.hashCode()))
-            .take(3).sortedBy { it.index }
+            .take(10).sortedBy { it.index }
     }
 
     suspend fun prefetchPreviews(comic: AtoonComic) {
@@ -130,7 +131,8 @@ internal class AtoonRepository private constructor(private val context: Context)
         downloads.withPermit {
             imageLock.withLock { existing() }?.let { return@withPermit it }
             AtoonDiagnostics.add("Image cache miss: $kind; ${comic.toonId}")
-            val bytes = checkNotNull(provider) { "Atoon 사이트 연동 준비 중" }.image(url, comic.detailUrl)
+            val adapter = AtoonCatalogueProvider(comic.detailUrl.toHttpUrl().newBuilder().encodedPath("/").query(null).fragment(null).build().toString())
+            val bytes = adapter.image(url, comic.detailUrl)
             require(bytes.isNotEmpty())
             imageLock.withLock {
                 existing()?.let { return@withLock it }
