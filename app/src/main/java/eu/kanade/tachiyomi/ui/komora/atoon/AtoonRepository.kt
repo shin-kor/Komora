@@ -58,7 +58,16 @@ internal class AtoonRepository private constructor(private val context: Context)
                     return@withLock it
                 }
             }
-            AtoonDetailLoader.load(comic).also { workDetails[key] = it }
+            if (!refresh) {
+                db.getWorkDetail(comic)?.let {
+                    workDetails[key] = it
+                    return@withLock it
+                }
+            }
+            AtoonDetailLoader.load(comic).also {
+                db.putWorkDetail(it)
+                workDetails[key] = it
+            }
         }
     }
 
