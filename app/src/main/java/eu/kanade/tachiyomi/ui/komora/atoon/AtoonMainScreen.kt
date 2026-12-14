@@ -36,6 +36,11 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
@@ -74,6 +79,7 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
     override fun Content() {
         val runtime = remember { runtimeState ?: RuntimeState().also { runtimeState = it } }
         val context = LocalContext.current
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
         val navigator = LocalNavigator.currentOrThrow
         val repo = remember { AtoonRepository.get(context) }
         val scope = rememberCoroutineScope()
@@ -125,16 +131,46 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
         LaunchedEffect(Unit) {
             if (runtime.rows.isEmpty() || runtime.loadedBase != AtoonSettings.baseUrl(context)) fetch(true)
         }
-        LaunchedEffect(runtime.rows, runtime.coverGeneration) {
-            for (comic in runtime.rows) {
-                try {
-                    comic.coverUrl?.let { repo.cachedImage(comic, it, "cover", emptySet()) }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    AtoonDiagnostics.add("Cover prefetch failed: ${comic.toonId}; ${e.message}")
+        val completed = remember(runtime.coverGeneration) { mutableSetOf<String>() }
+        LaunchedEffect(runtime.rows, runtime.coverGeneration, previewComic, busy, lifecycle) {
+            if (previewComic != null || busy) return@LaunchedEffect
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                for (comic in runtime.rows) {
+                    if (comic.toonId in completed) continue
+                    try {
+                        comic.coverUrl?.let { repo.cachedImage(comic, it, "cover", emptySet()) }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        AtoonDiagnostics.add("Cover prefetch failed: ${comic.toonId}; ${e.message}")
+                    }
+                    repo.prefetchPreviews(comic)
+                    completed.add(comic.toonId)
                 }
-                repo.prefetchPreviews(comic)
+            }
+        }
+        LaunchedEffect(state, runtime.rows, previewComic, busy, lifecycle) {
+            if (previewComic != null || busy) return@LaunchedEffect
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                snapshotFlow {
+                    val first = state.firstVisibleItemIndex
+                    val last = state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: first
+                    first to last
+                }.collectLatest { (first, last) ->
+                    delay(150)
+                    val indices = (first..last).toList() + listOf(first - 1, last + 1)
+                    for (index in indices.distinct()) {
+                        val comic = runtime.rows.getOrNull(index) ?: continue
+                        try {
+                            val detail = repo.workDetail(comic)
+                            for (sample in repo.previewSamples(detail)) repo.decodePreview(detail.comic, sample.url)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            AtoonDiagnostics.add("Preview decode failed: ${e.message}")
+                        }
+                    }
+                }
             }
         }
         LaunchedEffect(state) {
