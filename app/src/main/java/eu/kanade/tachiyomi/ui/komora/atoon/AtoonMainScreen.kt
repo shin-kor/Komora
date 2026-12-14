@@ -1,6 +1,9 @@
 package eu.kanade.tachiyomi.ui.komora.atoon
 
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -136,7 +139,14 @@ internal class AtoonMainScreen : Screen() {
             Column(Modifier.fillMaxSize().padding(padding)) {
                     LazyColumn(state = state, modifier = Modifier.weight(1f)) {
                         items(runtime.rows, key = { it.toonId }) { comic ->
-                            Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            LaunchedEffect(comic.toonId, runtime.coverGeneration) {
+                                repo.prefetchPreviews(comic)
+                            }
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
                                 val cover by produceState<File?>(null, comic.toonId, comic.coverUrl, runtime.coverGeneration) {
                                     value = null
                                     val url = comic.coverUrl
@@ -155,7 +165,7 @@ internal class AtoonMainScreen : Screen() {
                                 AsyncImage(
                                     model = cover,
                                     contentDescription = "표지",
-                                    modifier = Modifier.width(112.dp).height(168.dp)
+                                    modifier = Modifier.width(88.dp).height(132.dp).clip(RoundedCornerShape(4.dp))
                                         .combinedClickable(
                                             onClick = {
                                                 savedIndex = state.firstVisibleItemIndex
@@ -174,13 +184,13 @@ internal class AtoonMainScreen : Screen() {
                                     },
                                 )
                                 Column(Modifier.weight(1f).combinedClickable(onClick = { savedIndex = state.firstVisibleItemIndex; savedOffset = state.firstVisibleItemScrollOffset; navigator.push(AtoonDetailScreen(comic.toonId)) })) {
-                                    Text(comic.title, style = MaterialTheme.typography.titleMedium)
-                                    Text(comic.authors.joinToString(", "))
+                                    Text(comic.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text(comic.authors.joinToString(", "), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(listOf(comic.language, comic.category, comic.date).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
-                                    Text(comic.tags.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+                                    Text(comic.tags.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
                                 }
                             }
-                            HorizontalDivider()
+                            HorizontalDivider(modifier = Modifier.padding(start = 116.dp))
                         }
                         if (!busy && runtime.rows.isEmpty()) item { Text("표시할 작품이 없습니다.", modifier = Modifier.padding(16.dp)) }
                         if (busy) item { Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
