@@ -16,7 +16,6 @@ import java.time.format.DateTimeFormatter
 import java.util.UUID
 
 internal data class DCtoonHistoryPost(
-    val page: Int,
     val title: String,
     val url: String,
     val date: String,
@@ -51,7 +50,7 @@ internal object DCtoonSearchHistory {
             json.getString("until"), json.optInt("pages"), json.optString("status"), json.optString("error"),
             if (!includePosts) emptyList() else (0 until list.length()).map { index ->
                 val row = list.getJSONObject(index)
-                DCtoonHistoryPost(row.getInt("page"), row.getString("title"), row.getString("url"),
+                DCtoonHistoryPost(row.getString("title"), row.getString("url"),
                     row.getString("date"), strings(row.optJSONArray("matched")), strings(row.optJSONArray("statuses")))
             })
     }
@@ -62,7 +61,7 @@ internal object DCtoonSearchHistory {
     private fun write(context: Context, run: DCtoonHistoryRun) {
         val list = JSONArray()
         run.posts.forEach { row ->
-            list.put(JSONObject().put("page", row.page).put("title", row.title).put("url", row.url)
+            list.put(JSONObject().put("title", row.title).put("url", row.url)
                 .put("date", row.date).put("matched", JSONArray(row.matched)).put("statuses", JSONArray(row.statuses)))
         }
         val json = JSONObject().put("id", run.id).put("started", run.started).put("from", run.from)

@@ -69,3 +69,6 @@
 
 ## Recommendation tab visual polish
 - UI only: compact summary, existing MangaCover.Book, expandable work headers, compact chapter rows, edit/download buttons, secondary actions in overflow, long-press selection with native AppBar action mode, bottom batch action, progress indicator, empty/loading states. Keep direct history icon and date/refresh actions. No matching, crawler, storage, exclusion or download worker changes. Actual visual/device verification pending.
+
+## Search history UI refinement
+- Search history list and detail use compact native Compose rows, search toggle, status filter dropdown, themed status text, URL hidden in list, tap opens original, overflow detail/copy/manual recommendation and direct add for unmatched. Detail dialog shows date, related works, historical statuses, URL. No per-post page field in new JSON; legacy field ignored on read. Keep total scanned pages. Flat URL-deduplicated display preserves first occurrence order. Matching/crawler/manual recommendation logic unchanged. Existing data readable. Device verification pending.

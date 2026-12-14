@@ -253,7 +253,7 @@ internal object DCtoonRecommendations {
                         }
                         work.title + ": " + status
                     }.ifEmpty { listOf(if (post.date < from || post.date > today()) "기간 외" else "미매칭") }
-                    DCtoonHistoryPost(page, post.title, post.url, post.date.toString(), relevant.map { it.title }, statuses)
+                    DCtoonHistoryPost(post.title, post.url, post.date.toString(), relevant.map { it.title }, statuses)
                 }
                 history = previous.copy(pages = page, posts = previous.posts + snapshot)
                 DCtoonSearchHistory.checkpoint(context, checkNotNull(history))
