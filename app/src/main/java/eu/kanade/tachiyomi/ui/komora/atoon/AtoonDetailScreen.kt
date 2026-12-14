@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,6 +38,14 @@ import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.ui.webview.WebViewScreen
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import eu.kanade.tachiyomi.ui.reader.ReaderActivity
+import tachiyomi.domain.manga.repository.MangaRepository
+import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.chapter.repository.ChapterRepository
+import tachiyomi.domain.chapter.model.Chapter
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
 import java.io.File
 import tachiyomi.presentation.core.components.material.Scaffold
 
@@ -46,6 +55,8 @@ internal class AtoonDetailScreen(private val comicId: String) : Screen() {
         val context = LocalContext.current
         val navigator = LocalNavigator.currentOrThrow
         val repo = remember { AtoonRepository.get(context) }
+        val scope = rememberCoroutineScope()
+        var opening by remember { mutableStateOf(false) }
         var detail by remember { mutableStateOf<AtoonWorkDetail?>(null) }
         var original by remember { mutableStateOf<AtoonComic?>(null) }
         var failure by remember { mutableStateOf<String?>(null) }
@@ -96,9 +107,6 @@ internal class AtoonDetailScreen(private val comicId: String) : Screen() {
                         if (!info?.characters.isNullOrEmpty()) Text("캐릭터: ${info?.characters?.joinToString(", ")}")
                     }
                     item {
-                        Button(onClick = { navigator.push(AtoonLocalReaderScreen(comic.title)) }) { Text("보유 파일로 읽기") }
-                    }
-                    item {
                         OutlinedButton(onClick = {
                             navigator.push(WebViewScreen(url = comic.detailUrl, initialTitle = comic.title))
                         }) { Text("원본 상세 화면") }
@@ -119,6 +127,50 @@ internal class AtoonDetailScreen(private val comicId: String) : Screen() {
                         }
                     }
                     if (samples.isEmpty()) item { Text("미리보기 없음") }
+                    item {
+                        HorizontalDivider()
+                        Text("1개 회차", style = MaterialTheme.typography.titleMedium)
+                        Button(
+                            enabled = !opening,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                opening = true
+                                failure = null
+                                scope.launch {
+                                    try {
+                                        val mangas = Injekt.get<MangaRepository>()
+                                        val chapters = Injekt.get<ChapterRepository>()
+                                        val manga = mangas.getMangaByUrlAndSourceId(comic.toonId, AtoonSource.ID)
+                                            ?: mangas.insertNetworkManga(listOf(Manga.create().copy(
+                                                source = AtoonSource.ID,
+                                                url = comic.toonId,
+                                                ogTitle = comic.title,
+                                                ogAuthor = comic.authors.joinToString(", "),
+                                                ogGenre = comic.tags,
+                                                ogThumbnailUrl = comic.coverUrl,
+                                            ))).single()
+                                        val chapter = chapters.getChapterByUrlAndMangaId(comic.toonId, manga.id)
+                                            ?: chapters.addAll(listOf(Chapter.create().copy(
+                                                mangaId = manga.id,
+                                                url = comic.toonId,
+                                                name = "1화",
+                                                chapterNumber = 1.0,
+                                                dateFetch = System.currentTimeMillis(),
+                                            ))).single()
+                                        context.startActivity(ReaderActivity.newIntent(context, manga.id, chapter.id))
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (e: Exception) {
+                                        failure = e.message ?: "리더 열기 실패"
+                                        AtoonDiagnostics.add("Reader launch failure: ${e.message}")
+                                    } finally {
+                                        opening = false
+                                    }
+                                }
+                            },
+                        ) { Text(if (opening) "여는 중" else "1화") }
+                        Text("미리보기 기준 ${info.previews.size}페이지", style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
         }
