@@ -3,6 +3,8 @@ package eu.kanade.presentation.browse
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.Public
@@ -61,6 +63,8 @@ fun BrowseSourceContent(
     // KMK -->
     selection: List<Manga>,
     // KMK <--
+    gridState: LazyGridState? = null,
+    listState: LazyListState? = null,
 ) {
     val context = LocalContext.current
 
@@ -157,6 +161,7 @@ fun BrowseSourceContent(
     when (displayMode) {
         LibraryDisplayMode.ComfortableGrid -> {
             BrowseSourceComfortableGrid(
+                state = gridState,
                 mangaList = mangaList,
                 columns = columns,
                 contentPadding = contentPadding,
@@ -170,6 +175,7 @@ fun BrowseSourceContent(
         // KMK -->
         LibraryDisplayMode.ComfortableGridPanorama -> {
             BrowseSourceComfortableGrid(
+                state = gridState,
                 mangaList = mangaList,
                 columns = columns,
                 contentPadding = contentPadding,
@@ -184,6 +190,7 @@ fun BrowseSourceContent(
         // KMK <--
         LibraryDisplayMode.List -> {
             BrowseSourceList(
+                state = listState,
                 mangaList = mangaList,
                 contentPadding = contentPadding,
                 onMangaClick = onMangaClick,
@@ -195,6 +202,7 @@ fun BrowseSourceContent(
         }
         LibraryDisplayMode.CompactGrid, LibraryDisplayMode.CoverOnlyGrid -> {
             BrowseSourceCompactGrid(
+                state = gridState,
                 mangaList = mangaList,
                 columns = columns,
                 contentPadding = contentPadding,

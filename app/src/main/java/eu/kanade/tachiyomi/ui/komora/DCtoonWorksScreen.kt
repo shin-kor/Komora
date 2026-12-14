@@ -5,6 +5,9 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.collectAsState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.SelectAll
@@ -58,6 +61,10 @@ import uy.kohesive.injekt.api.get
 import java.net.URI
 
 internal class DCtoonWorksScreen : Screen() {
+    companion object {
+        private val gridScroll = LazyGridState()
+        private val listScroll = LazyListState()
+    }
     @Composable
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow
@@ -77,23 +84,16 @@ internal class DCtoonWorksScreen : Screen() {
         var orderDialog by remember { mutableStateOf(false) }
         var busy by remember { mutableStateOf(false) }
         var customIds by remember { mutableStateOf(prefs.getString("order", "").orEmpty().split(",").mapNotNull { it.toLongOrNull() }) }
-        var works by remember { mutableStateOf(emptyList<LibraryManga>()) }
-        var loading by remember { mutableStateOf(true) }
+        val works by KomoraCatalogueCache.works.collectAsState()
+        val ready by KomoraCatalogueCache.ready.collectAsState()
+        val loading = !ready
         var error by remember { mutableStateOf<String?>(null) }
         LaunchedEffect(Unit) {
             try {
                 Injekt.get<MangaRepository>().getLibraryMangaAsFlow().collectLatest { library ->
-                    works = withContext(Dispatchers.IO) {
-                        library.distinctBy { it.id }.filter { entry ->
-                            entry.manga.source == 0L && KomoraLibrary.catalogueOrigins(entry.manga.url).any { url ->
-                                runCatching { DCtoonComicExtractor.supports(URI(url).host.orEmpty().lowercase()) }.getOrDefault(false)
-                            }
-                        }.sortedBy { it.manga.title.lowercase() }
-                    }
-                    loading = false
+                    KomoraCatalogueCache.update(context.applicationContext, library)
                 }
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
-                loading = false
                 error = e.message ?: "작품 목록 조회 실패"
             }
         }
@@ -217,6 +217,7 @@ internal class DCtoonWorksScreen : Screen() {
                 onWebViewClick = null, onHelpClick = null, onLocalSourceHelpClick = null,
                 onMangaClick = { if (selected.isEmpty()) navigator.push(MangaScreen(it.id)) else toggle(it) },
                 onMangaLongClick = { toggle(it) }, selection = works.filter { it.id in selected }.map { it.manga },
+                gridState = gridScroll, listState = listScroll,
             )
         }
     }

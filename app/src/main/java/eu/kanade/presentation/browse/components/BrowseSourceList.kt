@@ -1,6 +1,8 @@
 package eu.kanade.presentation.browse.components
 
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -34,8 +36,10 @@ fun BrowseSourceList(
     // KMK -->
     selection: List<Manga>,
     // KMK <--
+    state: LazyListState? = null,
 ) {
     LazyColumn(
+        state = state ?: rememberLazyListState(),
         contentPadding = contentPadding + PaddingValues(vertical = 8.dp),
     ) {
         item {

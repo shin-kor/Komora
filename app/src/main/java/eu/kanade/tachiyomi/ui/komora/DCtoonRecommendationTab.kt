@@ -38,6 +38,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DateRange
@@ -92,6 +94,8 @@ import java.time.LocalDate
 import org.json.JSONObject
 
 internal data object DCtoonRecommendationTab : Tab {
+    private val scroll = LazyListState()
+
     @Suppress("unused")
     private fun readResolve(): Any = DCtoonRecommendationTab
 
@@ -117,7 +121,6 @@ internal data object DCtoonRecommendationTab : Tab {
         val manager = remember { WorkManager.getInstance(app) }
         val flow = remember { manager.getWorkInfosByTagLiveData(KomoraDownloadWorker.TAG).asFlow() }
         val jobs by flow.collectAsState(initial = emptyList())
-        var works by remember { mutableStateOf(emptyList<DCtoonSearchWork>()) }
         var from by remember { mutableStateOf(DCtoonRecommendations.startDate(app)) }
         var last by remember { mutableStateOf(DCtoonRecommendations.lastScan(app)) }
         var scan by remember { mutableStateOf<Job?>(null) }
@@ -130,38 +133,37 @@ internal data object DCtoonRecommendationTab : Tab {
         var edit by remember { mutableStateOf<DCtoonRecommendation?>(null) }
         var name by remember { mutableStateOf("") }
         var pending by remember { mutableStateOf(emptySet<String>()) }
-        var covers by remember { mutableStateOf<Map<Long, Manga>>(emptyMap()) }
-        var loaded by remember { mutableStateOf(false) }
+        val covers by KomoraCatalogueCache.covers.collectAsState()
+        var loaded by remember { mutableStateOf(rows.isNotEmpty()) }
         var overflow by remember { mutableStateOf(false) }
         val snackbar = remember { SnackbarHostState() }
         val selectionMode = selected.isNotEmpty()
         BackHandler(selectionMode) { selected = emptySet() }
-        LaunchedEffect(works) {
-            covers = withContext(Dispatchers.IO) {
-                Injekt.get<MangaRepository>().getFavorites().associateBy { it.id }
-            }
+        LaunchedEffect(Unit) {
+            try {
+                DCtoonRecommendations.loadLocal(app)
+                loaded = true
+                Injekt.get<MangaRepository>().getLibraryMangaAsFlow().collectLatest { library ->
+                    DCtoonRecommendations.reconcileLibrary(app, library)
+                    KomoraCatalogueCache.update(app, library)
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { error = e.message ?: "추천 목록 조회 실패"; loaded = true }
         }
-        val active = remember(jobs) {
-            jobs.filter { !it.state.isFinished }.flatMap { info ->
+        var active by remember { mutableStateOf(emptySet<String>()) }
+        LaunchedEffect(jobs) {
+            active = withContext(Dispatchers.IO) { jobs.filter { !it.state.isFinished }.flatMap { info ->
                 val tag = info.tags.firstOrNull { it.startsWith(KomoraDownloadWorker.TAG + ":") } ?: return@flatMap emptyList()
                 val data = runCatching { JSONObject(File(KomoraDownloadWorker.folder(app), tag.substringAfter(':') + ".json").readText()) }.getOrNull()
                     ?: return@flatMap emptyList()
                 val entries = data.optJSONArray("entries") ?: return@flatMap emptyList()
                 (0 until entries.length()).map { data.optString("target") + "|" + entries.getJSONObject(it).getString("url") }
-            }.toSet()
-        }
-        LaunchedEffect(jobs) {
-            try {
-                DCtoonRecommendations.reconcile(app)
-                works = DCtoonRecommendations.works(app)
-                pending = pending.intersect(active)
-                loaded = true
-            } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { error = e.message ?: "추천 목록 조회 실패" }
+            }.toSet() }
+            pending = pending.filter { key -> rows.any { it.key == key && it.folder + "|" + it.url in active } }.toSet()
             (context as? MainActivity)?.ready = true
         }
         fun isPending(row: DCtoonRecommendation) = row.key in pending || row.folder + "|" + row.url in active
-        val available = rows.filter { row -> works.any { it.id == row.mangaId && (excluded || it.enabled) } && row.excluded == excluded }
+        val available = rows.filter { row -> (excluded || DCtoonRecommendations.enabled(app, row.mangaId)) && row.excluded == excluded }
         fun download(entries: List<DCtoonRecommendation>) {
             val eligible = entries.filterNot { it.excluded || isPending(it) }
             if (eligible.isEmpty()) return
@@ -188,7 +190,6 @@ internal data object DCtoonRecommendationTab : Tab {
                     }
                     last = DCtoonRecommendations.lastScan(app)
                     progress = "탐색 완료 · 신규 " + count + "개"
-                    works = DCtoonRecommendations.works(app)
                 } catch (e: CancellationException) { progress = "탐색 중지 · 수집 결과 유지"; throw e }
                 catch (e: Exception) { error = e.message ?: "탐색 실패"; progress = "탐색 중단 · 수집 결과 유지" }
                 finally { busy = false }
@@ -266,7 +267,7 @@ internal data object DCtoonRecommendationTab : Tab {
                 }
             },
         ) { padding ->
-            LazyColumn(Modifier.fillMaxSize().padding(padding)) {
+            LazyColumn(Modifier.fillMaxSize().padding(padding), state = scroll) {
                 item(key = "summary") {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {

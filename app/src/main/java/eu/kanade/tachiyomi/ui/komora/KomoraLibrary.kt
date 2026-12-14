@@ -30,6 +30,7 @@ internal object KomoraLibrary {
             title = result.manga.title,
             initialized = true,
         ))) { "라이브러리 등록 실패" }
+        KomoraCatalogueCache.invalidate(work)
         return manga.id
     }
 

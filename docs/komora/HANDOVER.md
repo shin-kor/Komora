@@ -72,3 +72,6 @@
 
 ## Search history UI refinement
 - Search history list and detail use compact native Compose rows, search toggle, status filter dropdown, themed status text, URL hidden in list, tap opens original, overflow detail/copy/manual recommendation and direct add for unmatched. Detail dialog shows date, related works, historical statuses, URL. No per-post page field in new JSON; legacy field ignored on read. Keep total scanned pages. Flat URL-deduplicated display preserves first occurrence order. Matching/crawler/manual recommendation logic unchanged. Existing data readable. Device verification pending.
+
+## Catalogue performance
+- Shared lazy process cache from the existing library DB flow; persist per-work DCtoon membership keyed by folder/chapter count/fetch time. Display saved recommendations first; DB titles/covers updated asynchronously. No eager full filesystem scan from Home badge; no redundant JSON writes. Explicit recommendation scans/manual checks retain authoritative origin lookup. Both main screen scroll states retained in process. First index creation may populate gradually; actual performance not device measured. External storage edits without DB changes may need explicit scan or cache refresh.

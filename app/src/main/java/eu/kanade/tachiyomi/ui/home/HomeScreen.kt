@@ -287,7 +287,7 @@ object HomeScreen : Screen() {
                     tab is DCtoonRecommendationTab -> {
                         val context = LocalContext.current.applicationContext
                         val count by produceState(initialValue = 0) {
-                            try { DCtoonRecommendations.reconcile(context) } catch (_: Exception) { }
+                            try { DCtoonRecommendations.loadLocal(context) } catch (_: Exception) { }
                             DCtoonRecommendations.count.collectLatest { value = it }
                         }
                         if (count > 0) Badge { Text(count.toString()) }

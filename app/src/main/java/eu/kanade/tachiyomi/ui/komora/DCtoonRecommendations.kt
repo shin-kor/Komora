@@ -111,6 +111,10 @@ internal object DCtoonRecommendations {
     }
 
     private fun save(context: Context, rows: List<DCtoonRecommendation>) {
+        if (rows == _items.value) {
+            _count.value = rows.count { !it.excluded && enabled(context, it.mangaId) }
+            return
+        }
         val array = JSONArray()
         rows.forEach { row ->
             array.put(JSONObject().put("id", row.mangaId).put("folder", row.folder).put("work", row.workTitle)
@@ -129,6 +133,13 @@ internal object DCtoonRecommendations {
         _count.value = rows.count { !it.excluded && enabled(context, it.mangaId) }
     }
 
+    suspend fun loadLocal(context: Context) = withContext(Dispatchers.IO) {
+        lock.withLock {
+            load(context)
+            _count.value = _items.value.count { !it.excluded && enabled(context, it.mangaId) }
+        }
+    }
+
     suspend fun reconcile(context: Context) = withContext(Dispatchers.IO) {
         val works = works(context).associateBy { it.id }
         lock.withLock {
@@ -138,6 +149,17 @@ internal object DCtoonRecommendations {
                 if (row.url in work.origins) null else row.copy(folder = work.folder, workTitle = work.title)
             }
             save(context, rows)
+        }
+    }
+
+    suspend fun reconcileLibrary(context: Context, library: List<tachiyomi.domain.library.model.LibraryManga>) = withContext(Dispatchers.IO) {
+        val favorites = library.filter { it.manga.source == 0L }.associateBy { it.id }
+        lock.withLock {
+            load(context)
+            save(context, _items.value.mapNotNull { row ->
+                val work = favorites[row.mangaId]?.manga ?: return@mapNotNull null
+                row.copy(folder = work.url, workTitle = work.title)
+            })
         }
     }
 
