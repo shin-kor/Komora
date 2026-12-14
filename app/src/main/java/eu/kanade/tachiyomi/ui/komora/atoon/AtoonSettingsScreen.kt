@@ -5,6 +5,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ListItem
+import androidx.compose.foundation.clickable
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -38,6 +41,7 @@ internal class AtoonSettingsScreen : Screen() {
                 modifier = Modifier.padding(padding).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                Text("사이트 설정", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
                 OutlinedTextField(
                     value = input,
                     onValueChange = {
@@ -51,7 +55,7 @@ internal class AtoonSettingsScreen : Screen() {
                     isError = invalid,
                 )
                 Text("저장된 주소: " + saved, style = MaterialTheme.typography.bodySmall)
-                Text("주소 변경 후 Atoon 목록을 다시 열어 주세요. 상세 열람은 준비 중입니다.")
+                Text("주소 변경 후 Atoon 목록을 다시 열어 주세요.")
                 Button(
                     onClick = {
                         try {
@@ -74,7 +78,13 @@ internal class AtoonSettingsScreen : Screen() {
                 if (message.isNotEmpty()) {
                     Text(message, color = if (invalid) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
                 }
-                TextButton(onClick = { navigator.push(AtoonCacheScreen()) }) { Text("이미지 캐시 관리") }
+                HorizontalDivider()
+                Text("저장 공간", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                ListItem(
+                    headlineContent = { Text("이미지 캐시 관리") },
+                    supportingContent = { Text("표지 및 미리보기 저장 공간 확인") },
+                    modifier = Modifier.clickable { navigator.push(AtoonCacheScreen()) },
+                )
             }
         }
     }
