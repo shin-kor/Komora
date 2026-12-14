@@ -27,6 +27,8 @@ internal class AtoonRepository private constructor(private val context: Context)
     }
 
     suspend fun main(query: AtoonQuery, cursor: String?): AtoonMainPage = withContext(Dispatchers.IO) {
+        val configured = AtoonSettings.baseUrl(context)
+        if (provider?.baseUrl != configured) installProvider(AtoonCatalogueProvider(configured))
         val page = checkNotNull(provider) { "Atoon 사이트 연동 준비 중" }.main(query, cursor)
         db.putComics(page.comics)
         page.copy(comics = db.comics(page.comics.map { it.toonId }))
