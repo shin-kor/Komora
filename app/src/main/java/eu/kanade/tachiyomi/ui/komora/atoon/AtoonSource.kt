@@ -6,6 +6,7 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -16,10 +17,10 @@ import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONTokener
-import org.jsoup.Jsoup
 import kotlin.coroutines.resume
 import eu.kanade.tachiyomi.network.GET
 import okhttp3.Request
+import okhttp3.Response
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.model.MangasPage
 import eu.kanade.tachiyomi.source.model.Page
@@ -56,11 +57,37 @@ internal object AtoonSource : HttpSource() {
     }
 
     override suspend fun getPageList(chapter: SChapter): List<Page> {
-        val comic = checkNotNull(repository().comic(chapter.url)) { "Atoon 작품 정보 없음" }
-        return AtoonReaderPages.pages(comic)
+        AtoonDiagnostics.add("Reader getPageList: ${chapter.url}")
+        return try {
+            val comic = checkNotNull(repository().comic(chapter.url)) { "Atoon 작품 정보 없음" }
+            AtoonReaderPages.pages(comic)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AtoonDiagnostics.add("Reader page list failure: ${e.javaClass.simpleName}: ${e.message}")
+            throw e
+        }
     }
 
-    override suspend fun getImageUrl(page: Page): String = AtoonReaderPages.imageUrl(page)
+    override suspend fun getImageUrl(page: Page): String = try {
+        AtoonReaderPages.imageUrl(page)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        AtoonDiagnostics.add("Reader image URL failure: page ${page.number}; ${e.javaClass.simpleName}: ${e.message}")
+        throw e
+    }
+
+    override suspend fun getImage(page: Page): Response = try {
+        val response = super.getImage(page)
+        AtoonDiagnostics.add("Reader image HTTP ${response.code}: page ${page.number}; type=${response.header("Content-Type")}")
+        response
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        AtoonDiagnostics.add("Reader image request failure: page ${page.number}; ${e.javaClass.simpleName}: ${e.message}")
+        throw e
+    }
 
     override fun imageRequest(page: Page): Request =
         GET(
@@ -71,7 +98,7 @@ internal object AtoonSource : HttpSource() {
         )
 
     override fun getMangaUrl(manga: SManga): String = baseUrl
-    override fun getChapterUrl(chapter: SChapter): String = baseUrl
+    override fun getChapterUrl(chapter: SChapter): String = AtoonReaderPages.readerUrl(chapter.url).toString()
 }
 
 internal fun AtoonComic.toManga(): SManga = SManga.create().also {
@@ -87,7 +114,7 @@ internal fun AtoonComic.toManga(): SManga = SManga.create().also {
 
 
 // A Reader fragment identifies a browser page, not a different HTTP resource.
-// Keep the native chapter identity unchanged and resolve each image on demand.
+// Keep native chapter identity unchanged and resolve each image on demand.
 internal object AtoonReaderPages {
     private val readerPath = Regex("/reader/([0-9]+)[.]html")
     private val renderLock = Mutex()
@@ -95,36 +122,82 @@ internal object AtoonReaderPages {
     private fun sameOrigin(a: HttpUrl, b: HttpUrl): Boolean =
         a.scheme == b.scheme && a.host == b.host && a.port == b.port
 
-    suspend fun pages(comic: AtoonComic): List<Page> {
-        val result = AtoonWebCatalogue.load(comic.detailUrl, detail = true)
-        val origin = checkNotNull(result.url.toHttpUrlOrNull())
-        val expectedId = comic.toonId.substringAfterLast('/')
-        val links = Jsoup.parse(result.html, result.url)
-            .select(".gallery-preview .thumbnail-list a[href]")
-            .mapNotNull { anchor ->
-                val link = anchor.absUrl("href").toHttpUrlOrNull() ?: return@mapNotNull null
-                val id = readerPath.matchEntire(link.encodedPath)?.groupValues?.get(1)
-                val number = link.fragment?.toIntOrNull() ?: return@mapNotNull null
-                if (!link.isHttps || !sameOrigin(link, origin) || id != expectedId || number !in 1..5000) {
-                    return@mapNotNull null
-                }
-                number to link
-            }
-            .distinctBy { it.first }
-            .sortedBy { it.first }
-        check(links.isNotEmpty()) { "Reader 페이지 링크를 찾을 수 없습니다." }
-        check(links.map { it.first } == (1..links.size).toList()) {
-            "Reader 페이지 목록이 연속되지 않습니다."
-        }
-        AtoonDiagnostics.add("Reader page links: ${links.size}; work: $expectedId")
-        return links.map { (number, link) -> Page(number - 1, link.toString()) }
+    fun readerUrl(comicId: String): HttpUrl {
+        val identity = checkNotNull(comicId.toHttpUrlOrNull()) { "Invalid Atoon work ID" }
+        val id = identity.pathSegments.singleOrNull()
+        require(identity.isHttps && id != null && id.matches(Regex("[0-9]+")))
+        return checkNotNull(identity.resolve("/reader/$id.html#1"))
     }
 
-    suspend fun imageUrl(page: Page): String = renderLock.withLock {
+    suspend fun pages(comic: AtoonComic): List<Page> {
+        val reader = readerUrl(comic.toonId)
+        val detail = checkNotNull(comic.detailUrl.toHttpUrlOrNull())
+        require(sameOrigin(reader, detail))
+        val numbers = render(reader, "page list") { webView ->
+            val raw = evaluate(webView, """
+                (() => {
+                    const values = Array.from(document.querySelectorAll('#single-page-select option'))
+                        .map(option => option.value);
+                    const mobile = Array.from(document.querySelectorAll('#mobile-single-page-select option'))
+                        .map(option => option.value);
+                    return (values.length ? values : mobile).join(',');
+                })()
+            """.trimIndent())
+            val value = JSONTokener(raw).nextValue() as? String
+            if (value.isNullOrBlank()) null else value.split(',').mapNotNull { it.toIntOrNull() }
+                .takeIf { it.isNotEmpty() && it.size <= 5000 && it == (1..it.size).toList() }
+        }
+        AtoonDiagnostics.add("Reader page list: ${numbers.size}; work: ${comic.toonId}")
+        return numbers.map { number ->
+            Page(number - 1, reader.newBuilder().fragment(number.toString()).build().toString())
+        }
+    }
+
+    suspend fun imageUrl(page: Page): String {
+        val expected = checkNotNull(page.url.toHttpUrlOrNull())
+        require(expected.isHttps && readerPath.matches(expected.encodedPath))
+        require(expected.fragment?.toIntOrNull() == page.index + 1)
+        return render(expected, "image page ${page.number}") { webView ->
+            val raw = evaluate(webView, """
+                (() => {
+                    const number = Number(location.hash.slice(1));
+                    const desktop = document.querySelector('#single-page-select');
+                    const mobile = document.querySelector('#mobile-single-page-select');
+                    const containers = [document.querySelector('#comicImages'), document.querySelector('#mobileImages')];
+                    const visible = element => {
+                        if (!element || element.closest('.hidden')) return false;
+                        const style = getComputedStyle(element);
+                        const rect = element.getBoundingClientRect();
+                        return style.visibility !== 'hidden' && style.display !== 'none' && rect.width > 0 && rect.height > 0;
+                    };
+                    const urls = [];
+                    for (let i = 0; i < containers.length; i++) {
+                        const root = containers[i];
+                        if (!visible(root)) continue;
+                        const select = i === 0 ? desktop : mobile;
+                        if (select && select.options.length && Number(select.value) !== number) continue;
+                        for (const img of root.querySelectorAll('picture img, img.lillie')) {
+                            if (!visible(img) || !img.complete || img.naturalWidth <= 0 || img.naturalHeight <= 0) continue;
+                            const url = img.currentSrc || img.src;
+                            if (url && url.startsWith('https:')) urls.push(url);
+                        }
+                    }
+                    const unique = [...new Set(urls)];
+                    return unique.length === 1 ? unique[0] : null;
+                })()
+            """.trimIndent())
+            (JSONTokener(raw).nextValue() as? String)?.toHttpUrlOrNull()?.takeIf { it.isHttps }?.toString()
+        }.also {
+            AtoonDiagnostics.add("Reader image resolved: page ${page.number}; host=${it.toHttpUrlOrNull()?.host}; format=${it.substringBefore('?').substringAfterLast('.')}")
+        }
+    }
+
+    private suspend fun <T : Any> render(
+        expected: HttpUrl,
+        stage: String,
+        extract: suspend (WebView) -> T?,
+    ): T = renderLock.withLock {
         withContext(Dispatchers.Main) {
-            val expected = checkNotNull(page.url.toHttpUrlOrNull())
-            require(expected.isHttps && readerPath.matches(expected.encodedPath))
-            require(expected.fragment?.toIntOrNull() == page.index + 1)
             val webView = WebView(Injekt.get<Application>())
             try {
                 webView.settings.javaScriptEnabled = true
@@ -149,11 +222,16 @@ internal object AtoonReaderPages {
                     ) {
                         if (request.isForMainFrame) failure = "HTTP ${errorResponse.statusCode}"
                     }
+
+                    override fun onPageFinished(view: WebView, url: String) {
+                        AtoonDiagnostics.add("Reader WebView finished: $stage; $url")
+                    }
                 }
+                AtoonDiagnostics.add("Reader WebView load: $stage; $expected")
                 webView.loadUrl(expected.toString())
-                var previous: String? = null
+                var previous: T? = null
                 var stable = 0
-                val image = withTimeoutOrNull(20000L) {
+                val result = withTimeoutOrNull(30000L) {
                     while (true) {
                         delay(500)
                         check(failure == null) { "Reader 조회 실패: $failure" }
@@ -161,35 +239,17 @@ internal object AtoonReaderPages {
                         if (!sameOrigin(current, expected) || current.encodedPath != expected.encodedPath ||
                             current.fragment != expected.fragment
                         ) continue
-                        val raw = evaluate(webView, """
-                            (() => {
-                                const selector = '#reader img, #reader-image, #comic-image, #image-container img, .reader-image img, img.reader-image, .reader-content img, #page-image, #comic img';
-                                const candidates = Array.from(document.querySelectorAll(selector)).filter(img => {
-                                    if (img.tagName !== 'IMG' || !img.complete || img.naturalWidth < 250 || img.naturalHeight < 250) return false;
-                                    const r = img.getBoundingClientRect();
-                                    const style = getComputedStyle(img);
-                                    return style.visibility !== 'hidden' && style.display !== 'none' &&
-                                        r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 &&
-                                        r.top < innerHeight && r.left < innerWidth;
-                                });
-                                const urls = [...new Set(candidates.map(img => img.currentSrc || img.src))];
-                                return urls.length === 1 ? urls[0] : null;
-                            })()
-                        """.trimIndent())
-                        val candidate = (JSONTokener(raw).nextValue() as? String)
-                            ?.toHttpUrlOrNull()?.takeIf { it.isHttps }?.toString()
+                        val candidate = extract(webView)
                         if (candidate != null && candidate == previous) stable++ else stable = 0
                         previous = candidate
                         if (candidate != null && stable >= 2) return@withTimeoutOrNull candidate
                     }
                     @Suppress("UNREACHABLE_CODE")
-                    error("Reader image unavailable")
+                    error("Reader unavailable")
                 }
-                checkNotNull(image) {
-                    AtoonDiagnostics.add("Reader image unresolved: page ${page.index + 1}; selector verification needed")
-                    "Reader ${page.index + 1}페이지 이미지를 확인할 수 없습니다."
-                }.also {
-                    AtoonDiagnostics.add("Reader image resolved: page ${page.index + 1}")
+                checkNotNull(result) {
+                    AtoonDiagnostics.add("Reader timeout: $stage; current=${webView.url}")
+                    "Reader 조회 시간 초과: $stage"
                 }
             } finally {
                 webView.stopLoading()
