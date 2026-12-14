@@ -64,7 +64,8 @@ internal class ComicImportScreen(private val initialTarget: String? = null, priv
         var error by remember { mutableStateOf<String?>(null) }
         var busy by remember { mutableStateOf(false) }
         var showPages by remember { mutableStateOf(false) }
-        var parallelism by remember { mutableStateOf(3) }
+        val prefs = remember { context.getSharedPreferences("komora_download_settings", 0) }
+        var parallelism by remember { mutableStateOf(prefs.getInt("parallelism", 3).coerceIn(1, 5)) }
         var queued by remember { mutableStateOf(false) }
         var job by remember { mutableStateOf<Job?>(null) }
         var queueText by remember { mutableStateOf("") }
@@ -112,8 +113,8 @@ internal class ComicImportScreen(private val initialTarget: String? = null, priv
                     TextButton(onClick = { navigator.push(KomoraDownloadScreen()) }) { Text("다운로드 관리") }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("동시 이미지: $parallelism")
-                        TextButton(onClick = { parallelism = (parallelism - 1).coerceAtLeast(1) }) { Text("-") }
-                        TextButton(onClick = { parallelism = (parallelism + 1).coerceAtMost(5) }) { Text("+") }
+                        TextButton(onClick = { parallelism = (parallelism - 1).coerceAtLeast(1); prefs.edit().putInt("parallelism", parallelism).apply() }) { Text("-") }
+                        TextButton(onClick = { parallelism = (parallelism + 1).coerceAtMost(5); prefs.edit().putInt("parallelism", parallelism).apply() }) { Text("+") }
                     }
                     if (queued) Text("다운로드 대기열에 추가했습니다.")
                     OutlinedTextField(

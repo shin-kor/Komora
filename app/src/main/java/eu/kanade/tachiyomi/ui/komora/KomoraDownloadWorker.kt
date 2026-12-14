@@ -34,14 +34,18 @@ class KomoraDownloadWorker(context: Context, params: WorkerParameters) : Corouti
     private var current = 0
     private var total = 0
     private var status = "다운로드 준비"
+    private var pageDone = 0
+    private var pageTotal = 0
 
-    override suspend fun getForegroundInfo(): ForegroundInfo {
+    override suspend fun getForegroundInfo(): ForegroundInfo = foreground()
+
+    private fun foreground(): ForegroundInfo {
         val notification = applicationContext.notificationBuilder(Notifications.CHANNEL_DOWNLOADER_PROGRESS) {
             setContentTitle("Komora 다운로드")
             setContentText(status)
             setSmallIcon(android.R.drawable.stat_sys_download)
             setOngoing(true)
-            setProgress(total, current, total == 0)
+            setProgress(if (pageTotal > 0) pageTotal else total, if (pageTotal > 0) pageDone else current, total == 0)
             addAction(android.R.drawable.ic_menu_close_clear_cancel, "취소", WorkManager.getInstance(applicationContext).createCancelPendingIntent(id))
         }.build()
         return ForegroundInfo(
@@ -82,10 +86,16 @@ class KomoraDownloadWorker(context: Context, params: WorkerParameters) : Corouti
                         }) existing else if (existing == null) importer.findImportedWork(comic, workTitle) else null
                     val saved = found ?: importer.save(comic, workTitle, pages, name, existing, data.optInt("parallelism", 3)) { done, count ->
                         status = "$workTitle · $name ($done/$count)"
+                        pageDone = done
+                        pageTotal = count
+                        setProgressAsync(workDataOf("done" to current, "total" to total, "status" to status, "pageDone" to done, "pageTotal" to count))
+                        setForegroundAsync(foreground())
                     }
                     KomoraLibrary.register(saved, workTitle)
                     if (group) target = saved
                     current++
+                    pageDone = 0
+                    pageTotal = 0
                     data.put("next", current)
                     data.put("target", target.orEmpty())
                     write(file, data)

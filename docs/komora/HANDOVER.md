@@ -36,3 +36,6 @@
 
 ## Local deletion and chapter custom order
 - Local work delete dialog defaults to preserving files, integrated with library selection and manga toolbar. Queue targets invalidated under worker mutex. Custom chapter order stored in sourceOrder and custom flag, with sync preserving ranks when active and reader using same comparator. Dedicated editor from selection or overflow. Atoon deferred. Further source list/UI/download improvements pending.
+
+## Catalogue and progress iteration
+- DCtoon cover list, search, multi-select delete and persisted sort controls, manual work order via up/down controls; persisted import parallelism and page-level progress. Grid mode, global library custom sort, per-image resumption, individual series previews and complete unified queue still pending. Atoon deferred.

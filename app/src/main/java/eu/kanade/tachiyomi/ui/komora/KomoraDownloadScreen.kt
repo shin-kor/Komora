@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -54,10 +55,12 @@ internal class KomoraDownloadScreen : Screen() {
                         else -> "대기"
                     })
                     Text(info.progress.getString("status") ?: "${data?.optInt("next") ?: 0}/${data?.optJSONArray("entries")?.length() ?: 0}")
+                    val pageTotal = info.progress.getInt("pageTotal", 0)
+                    if (pageTotal > 0) LinearProgressIndicator(progress = { (info.progress.getInt("pageDone", 0).toFloat() / pageTotal).coerceIn(0f, 1f) })
                     info.outputData.getString("error")?.let { Text(it) }
                     Row {
                         if (!info.state.isFinished) TextButton(onClick = { manager.cancelWorkById(info.id) }) { Text("중지") }
-                        if (info.state == WorkInfo.State.FAILED || info.state == WorkInfo.State.CANCELLED) {
+                        if (data?.optBoolean("removed") != true && (info.state == WorkInfo.State.FAILED || info.state == WorkInfo.State.CANCELLED)) {
                             TextButton(onClick = { KomoraDownloadWorker.resume(context, job) }) { Text("재개") }
                         }
                     }
