@@ -31,6 +31,7 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RemoveDone
 import androidx.compose.material.icons.outlined.SwapCalls
@@ -83,6 +84,7 @@ fun MangaBottomActionMenu(
     onMarkPreviousAsReadClicked: (() -> Unit)? = null,
     onDownloadClicked: (() -> Unit)? = null,
     onDeleteClicked: (() -> Unit)? = null,
+    onOriginClicked: (() -> Unit)? = null,
 ) {
     AnimatedVisibility(
         visible = visible,
@@ -169,6 +171,10 @@ fun MangaBottomActionMenu(
                         onLongClick = { onLongClickItem(5) },
                         onClick = onDownloadClicked,
                     )
+                }
+                if (onOriginClicked != null) {
+                    Button(title = "원본 URL", icon = Icons.Outlined.Link, toConfirm = false,
+                        onLongClick = onOriginClicked, onClick = onOriginClicked)
                 }
                 if (onDeleteClicked != null) {
                     Button(

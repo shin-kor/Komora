@@ -76,6 +76,9 @@ import eu.kanade.presentation.manga.components.ChapterHeader
 import eu.kanade.presentation.manga.components.ExpandableMangaDescription
 import eu.kanade.presentation.manga.components.MangaActionRow
 import eu.kanade.presentation.manga.components.MangaBottomActionMenu
+import eu.kanade.tachiyomi.ui.komora.KomoraOriginScreen
+import cafe.adriel.voyager.navigator.LocalNavigator
+import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.presentation.manga.components.MangaChapterListItem
 import eu.kanade.presentation.manga.components.MangaInfoBox
 import eu.kanade.presentation.manga.components.MangaInfoButtons
@@ -529,6 +532,7 @@ private fun MangaScreenSmallImpl(
             }
             SharedMangaBottomActionMenu(
                 selected = selectedChapters,
+                localWork = state.manga.url.takeIf { state.manga.isLocal() },
                 onMultiBookmarkClicked = onMultiBookmarkClicked,
                 onMultiMarkAsReadClicked = onMultiMarkAsReadClicked,
                 onMarkPreviousAsReadClicked = onMarkPreviousAsReadClicked,
@@ -992,6 +996,7 @@ private fun MangaScreenLargeImpl(
                 }
                 SharedMangaBottomActionMenu(
                     selected = selectedChapters,
+                localWork = state.manga.url.takeIf { state.manga.isLocal() },
                     onMultiBookmarkClicked = onMultiBookmarkClicked,
                     onMultiMarkAsReadClicked = onMultiMarkAsReadClicked,
                     onMarkPreviousAsReadClicked = onMarkPreviousAsReadClicked,
@@ -1269,6 +1274,7 @@ private fun MangaScreenLargeImpl(
 @Composable
 private fun SharedMangaBottomActionMenu(
     selected: List<ChapterList.Item>,
+    localWork: String? = null,
     onMultiBookmarkClicked: (List<Chapter>, bookmarked: Boolean) -> Unit,
     onMultiMarkAsReadClicked: (List<Chapter>, markAsRead: Boolean) -> Unit,
     onMarkPreviousAsReadClicked: (Chapter) -> Unit,
@@ -1277,8 +1283,12 @@ private fun SharedMangaBottomActionMenu(
     fillFraction: Float,
     modifier: Modifier = Modifier,
 ) {
+    val navigator = LocalNavigator.currentOrThrow
     MangaBottomActionMenu(
         visible = selected.isNotEmpty(),
+        onOriginClicked = if (localWork != null && selected.size == 1) {
+            { navigator.push(KomoraOriginScreen(localWork, selected.single().chapter.url.substringAfter('/'))) }
+        } else null,
         modifier = modifier.fillMaxWidth(fillFraction),
         onBookmarkClicked = {
             onMultiBookmarkClicked.invoke(selected.fastMap { it.chapter }, true)

@@ -56,6 +56,7 @@ import eu.kanade.presentation.manga.EditCoverAction
 import eu.kanade.presentation.manga.MangaScreen
 import eu.kanade.tachiyomi.ui.komora.ComicImportScreen
 import eu.kanade.tachiyomi.ui.komora.KomoraLibrary
+import eu.kanade.tachiyomi.ui.komora.KomoraOriginScreen
 import eu.kanade.tachiyomi.ui.komora.KomoraDelete
 import eu.kanade.tachiyomi.ui.komora.KomoraDeleteDialog
 import eu.kanade.tachiyomi.ui.komora.KomoraErrorDialog
@@ -256,7 +257,7 @@ class MangaScreen(
         val isHttpSource = remember { successState.source is HttpSource }
         var komoraOrigins by remember(successState.manga.url) { mutableStateOf(emptyList<String>()) }
         LaunchedEffect(successState.manga.url, successState.source.id) {
-            komoraOrigins = if (successState.source.id == 0L) KomoraLibrary.origins(successState.manga.url) else emptyList()
+            komoraOrigins = if (successState.source.id == 0L) KomoraLibrary.catalogueOrigins(successState.manga.url) else emptyList()
         }
 
         LaunchedEffect(successState.manga, screenModel.source) {
@@ -311,7 +312,7 @@ class MangaScreen(
             // SY -->
             onWebViewClicked = {
                 if (komoraOrigins.isNotEmpty()) {
-                    navigator.push(KomoraManageScreen(successState.manga.url))
+                    navigator.push(KomoraOriginScreen(successState.manga.url))
                 } else if (successState.mergedData == null) {
                     openMangaInWebView(
                         navigator,

@@ -130,6 +130,12 @@ class KomoraDownloadWorker(context: Context, params: WorkerParameters) : Corouti
                                 data.put("target", target)
                                 write(file, data)
                             }
+                            val mainUrl = data.optString("mainUrl")
+                            if (mainUrl.isNotBlank()) {
+                                try { KomoraLibrary.rememberMainOrigin(saved, mainUrl) }
+                                catch (e: CancellationException) { throw e }
+                                catch (_: Exception) { }
+                            }
                             KomoraLibrary.register(saved, workTitle)
                         } else {
                             KomoraLibrary.register(checkNotNull(existing), title.ifBlank { name })
@@ -179,6 +185,7 @@ class KomoraDownloadWorker(context: Context, params: WorkerParameters) : Corouti
             parallelism: Int = 3,
             coverUrl: String? = null,
             coverReferrer: String? = null,
+            mainUrl: String? = null,
         ) {
             require(entries.isNotEmpty())
             val job = UUID.randomUUID().toString()
@@ -192,7 +199,7 @@ class KomoraDownloadWorker(context: Context, params: WorkerParameters) : Corouti
                 array.put(item)
             }
             write(File(folder(context), "$job.json"), JSONObject().put("entries", array).put("title", title)
-                .put("target", target.orEmpty()).put("group", group).put("parallelism", parallelism.coerceIn(1, 5)).put("next", 0).put("coverUrl", coverUrl.orEmpty()).put("coverReferrer", coverReferrer.orEmpty()))
+                .put("target", target.orEmpty()).put("group", group).put("parallelism", parallelism.coerceIn(1, 5)).put("next", 0).put("coverUrl", coverUrl.orEmpty()).put("coverReferrer", coverReferrer.orEmpty()).put("mainUrl", mainUrl.orEmpty()))
             resume(context, job)
         }
 
@@ -225,7 +232,7 @@ class KomoraDownloadWorker(context: Context, params: WorkerParameters) : Corouti
                 ImportEntry(item.getString("url"), item.optString("name").ifBlank { null }, pages, selectedPages = item.optBoolean("selectedPages"))
             }
             if (retry.isNotEmpty()) enqueue(context, retry, data.optString("title"), data.optString("target").ifBlank { null },
-                data.optBoolean("group"), data.optInt("parallelism", 3), data.optString("coverUrl").ifBlank { null }, data.optString("coverReferrer").ifBlank { null })
+                data.optBoolean("group"), data.optInt("parallelism", 3), data.optString("coverUrl").ifBlank { null }, data.optString("coverReferrer").ifBlank { null }, data.optString("mainUrl").ifBlank { null })
         }
 
         internal fun resume(context: Context, job: String) {

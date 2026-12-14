@@ -57,3 +57,6 @@
 
 ## Series extraction follow-up
 - #41 device screenshot confirms index recognized as single post. Public desktop page has two explicit [시리즈] headings and 95 bullet links; first link resolves via desktop short permalink /comic_new3/10567416. Support desktop short URLs and explicit heading/bullet discovery beyond known CSS classes. No hardcoded work or post IDs. Raw mobile/desktop HTML unavailable to development environment; live device validation required.
+
+## Work matching, import UI and origins
+- Recommend existing registered local work by exact normalized title or canonical origin URL intersection; only one match is preselected; existing destination requires confirmation before download. Ambiguous matches remain selectable. Import screen uses fixed bottom download action, overflow bulk input, compact cover, destination dialog, chapter filters, separate rename dialog. Main import URL persisted independently of chapter URL markers; origin screen opens/copies work and chapter links. Long-press a local chapter then use link action. Legacy works fall back to recorded catalogue URL; no invented URL for missing metadata. #42 extractor unchanged. Tests paused; real-device UI verification pending.

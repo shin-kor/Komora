@@ -33,6 +33,44 @@ internal object KomoraLibrary {
         return manga.id
     }
 
+    data class Match(val folder: String, val title: String, val overlap: Int)
+
+    suspend fun matches(works: List<String>, title: String, urls: Set<String>): List<Match> = withContext(Dispatchers.IO) {
+        val repository = Injekt.get<MangaRepository>()
+        val normalized = title.trim().replace(Regex("""\s+"""), " ").lowercase()
+        works.mapNotNull { work ->
+            val manga = repository.getMangaByUrlAndSourceId(work, LocalSource.ID) ?: return@mapNotNull null
+            val name = manga.title
+            val overlap = catalogueOrigins(work).mapNotNull {
+                runCatching { ComicExtractors.storedOriginIdentity(it) }.getOrNull()
+            }.distinct().count { it in urls }
+            val sameTitle = normalized.isNotBlank() && name.trim().replace(Regex("""\s+"""), " ").lowercase() == normalized
+            if (overlap > 0 || sameTitle) Match(work, name, overlap) else null
+        }.sortedWith(compareByDescending<Match> { it.overlap }.thenBy { it.title })
+    }
+
+    suspend fun mainOrigin(work: String): String? = withContext(Dispatchers.IO) {
+        val folder = Injekt.get<StorageManager>().getLocalSourceDirectory()?.findFile(work)
+            ?.takeIf { it.isDirectory } ?: return@withContext null
+        val explicit = folder.findFile(".komora-main-url.txt")?.let {
+            runCatching { it.openInputStream().bufferedReader().use { reader -> reader.readText().trim() } }.getOrNull()
+        }
+        explicit?.takeIf { runCatching { ComicExtractors.storedOriginIdentity(it) }.isSuccess }
+            ?: catalogueOrigins(work).firstOrNull()
+    }
+
+    suspend fun rememberMainOrigin(work: String, url: String) = withContext(Dispatchers.IO) {
+        val canonical = ComicExtractors.canonicalUrl(url)
+        val folder = Injekt.get<StorageManager>().getLocalSourceDirectory()?.findFile(work)
+            ?.takeIf { it.isDirectory } ?: return@withContext
+        // Preserve the first import address rather than overwrite it with later chapter additions.
+        if (folder.findFile(".komora-main-url.txt") == null) {
+            val file = folder.createFile(".komora-main-url.txt") ?: return@withContext
+            try { file.openOutputStream().use { it.write(canonical.toByteArray()) } }
+            catch (e: Exception) { file.delete(); throw e }
+        }
+    }
+
     suspend fun catalogueOrigins(work: String): List<String> = withContext(Dispatchers.IO) {
         val folder = Injekt.get<StorageManager>().getLocalSourceDirectory()?.findFile(work)
             ?.takeIf { it.isDirectory } ?: return@withContext emptyList()
@@ -46,7 +84,10 @@ internal object KomoraLibrary {
                 }
             }.getOrNull()
         }
-        (origins(work) + listOfNotNull(identity, rootWeb)).distinct()
+        val main = folder.findFile(".komora-main-url.txt")?.let { file ->
+            runCatching { file.openInputStream().bufferedReader().use { it.readText().trim() } }.getOrNull()
+        }
+        (listOfNotNull(main, rootWeb, identity) + origins(work)).filter { runCatching { ComicExtractors.storedOriginIdentity(it) }.isSuccess }.distinct()
     }
 
     suspend fun origins(work: String): List<String> = withContext(Dispatchers.IO) {
