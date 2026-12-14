@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.ui.komora.atoon
 
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -56,6 +58,7 @@ internal class AtoonDetailScreen(private val comicId: String) : Screen() {
         val navigator = LocalNavigator.currentOrThrow
         val repo = remember { AtoonRepository.get(context) }
         val scope = rememberCoroutineScope()
+        var previewComic by remember { mutableStateOf<AtoonComic?>(null) }
         var opening by remember { mutableStateOf(false) }
         var detail by remember { mutableStateOf<AtoonWorkDetail?>(null) }
         var original by remember { mutableStateOf<AtoonComic?>(null) }
@@ -78,6 +81,9 @@ internal class AtoonDetailScreen(private val comicId: String) : Screen() {
                 loading = false
             }
         }
+        previewComic?.let { comic ->
+            AtoonPreviewDialog(repo, comic, generation) { previewComic = null }
+        }
         Scaffold(topBar = {
             AppBar(title = "작품 상세", navigateUp = { navigator.pop() }, actions = {
                 TextButton(onClick = { generation++ }, enabled = !loading) { Text("새로고침") }
@@ -90,7 +96,14 @@ internal class AtoonDetailScreen(private val comicId: String) : Screen() {
                 if (comic != null) {
                     item {
                         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                            CachedDetailImage(repo, comic, comic.coverUrl, "cover", Modifier.width(112.dp).height(168.dp), generation)
+                            CachedDetailImage(
+                                repo, comic, comic.coverUrl, "cover",
+                                Modifier.width(112.dp).height(168.dp).combinedClickable(
+                                    onClick = {},
+                                    onLongClick = { previewComic = comic },
+                                ),
+                                generation,
+                            )
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(comic.title, style = MaterialTheme.typography.titleLarge)
                                 Text(comic.authors.joinToString(", "))
@@ -115,18 +128,6 @@ internal class AtoonDetailScreen(private val comicId: String) : Screen() {
                 if (loading) item { CircularProgressIndicator() }
                 failure?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
                 if (info != null && comic != null) {
-                    val samples = info.previews.take(3)
-                    item {
-                        HorizontalDivider()
-                        Text("미리보기 (${info.previews.size}개 썸네일 중 ${samples.size}개)", style = MaterialTheme.typography.titleMedium)
-                    }
-                    items(samples, key = { it.index }) { page ->
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                            CachedDetailImage(repo, comic, page.url, "sample", Modifier.fillMaxWidth().height(240.dp), generation)
-                            Text("${page.index + 1} 페이지")
-                        }
-                    }
-                    if (samples.isEmpty()) item { Text("미리보기 없음") }
                     item {
                         HorizontalDivider()
                         Text("1개 회차", style = MaterialTheme.typography.titleMedium)
@@ -199,4 +200,64 @@ private fun CachedDetailImage(
         }
     }
     AsyncImage(model = file, contentDescription = if (kind == "cover") "표지" else "미리보기", modifier = modifier, contentScale = ContentScale.Fit)
+}
+
+
+@Composable
+internal fun AtoonPreviewDialog(
+    repo: AtoonRepository,
+    comic: AtoonComic,
+    generation: Int = 0,
+    onDismiss: () -> Unit,
+) {
+    var detail by remember(comic.toonId, generation) { mutableStateOf<AtoonWorkDetail?>(null) }
+    var error by remember(comic.toonId, generation) { mutableStateOf<String?>(null) }
+    var retry by remember { mutableStateOf(0) }
+    LaunchedEffect(comic.toonId, generation, retry) {
+        error = null
+        detail = null
+        try {
+            detail = repo.workDetail(comic, refresh = retry > 0)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = e.message ?: "미리보기 조회 실패"
+            AtoonDiagnostics.add("Preview failure: ${e.message}")
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("미리보기") },
+        text = {
+            val info = detail
+            val failure = error
+            when {
+                failure != null -> Column {
+                    Text(failure, color = MaterialTheme.colorScheme.error)
+                    TextButton(onClick = { retry++ }) { Text("다시 시도") }
+                }
+                info == null -> CircularProgressIndicator()
+                else -> {
+                    val samples = info.previews.take(3)
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().height(420.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        item { Text(info.comic.title, style = MaterialTheme.typography.titleSmall) }
+                        if (samples.isEmpty()) item { Text("미리보기 없음") }
+                        items(samples, key = { it.index }) { page ->
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                CachedDetailImage(
+                                    repo, info.comic, page.url, "sample",
+                                    Modifier.fillMaxWidth().height(240.dp), generation,
+                                )
+                                Text("${page.index + 1} 페이지")
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("닫기") } },
+    )
 }
