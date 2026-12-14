@@ -6,9 +6,9 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import org.json.JSONArray
 
-internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komora-atoon.db", null, 2) {
+internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komora-atoon.db", null, 3) {
     override fun onCreate(db: SQLiteDatabase) {
-        db.execSQL("CREATE TABLE comic (id TEXT PRIMARY KEY, url TEXT NOT NULL, title TEXT NOT NULL, cover TEXT, authors TEXT NOT NULL, tags TEXT NOT NULL, language TEXT NOT NULL, category TEXT NOT NULL, date TEXT NOT NULL)")
+        db.execSQL("CREATE TABLE comic (id TEXT PRIMARY KEY, url TEXT NOT NULL, title TEXT NOT NULL, cover TEXT, authors TEXT NOT NULL, tags TEXT NOT NULL, language TEXT NOT NULL, category TEXT NOT NULL, date TEXT NOT NULL, seen INTEGER NOT NULL DEFAULT 0)")
         db.execSQL("CREATE TABLE image (toon_id TEXT NOT NULL, idx INTEGER NOT NULL, url TEXT NOT NULL, PRIMARY KEY(toon_id, idx))")
         db.execSQL("CREATE TABLE sample (toon_id TEXT NOT NULL, idx INTEGER NOT NULL, PRIMARY KEY(toon_id, idx))")
         db.execSQL("CREATE TABLE detail_complete (toon_id TEXT PRIMARY KEY)")
@@ -23,6 +23,10 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) createDetailTable(db)
+        if (oldVersion < 3) {
+            db.execSQL("ALTER TABLE comic ADD COLUMN seen INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("UPDATE comic SET seen=?", arrayOf(System.currentTimeMillis()))
+        }
     }
 
     fun getWorkDetail(comic: AtoonComic): AtoonWorkDetail? {
@@ -74,7 +78,7 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
                 db.insertWithOnConflict("comic", null, ContentValues().apply {
                     put("id", c.toonId); put("url", c.detailUrl); put("title", c.title); put("cover", c.coverUrl)
                     put("authors", JSONArray(c.authors).toString()); put("tags", JSONArray(c.tags).toString())
-                    put("language", c.language); put("category", c.category); put("date", c.date)
+                    put("language", c.language); put("category", c.category); put("date", c.date); put("seen", System.currentTimeMillis())
                 }, SQLiteDatabase.CONFLICT_REPLACE)
             }
             db.setTransactionSuccessful()
@@ -94,6 +98,24 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
             }
         }
         return ids.mapNotNull { found[it] }
+    }
+
+    fun pruneOldComics(protectedIds: Set<String>, cutoff: Long) {
+        val db = writableDatabase
+        val expired = db.rawQuery("SELECT id FROM comic WHERE seen < ? AND NOT EXISTS (SELECT 1 FROM cache WHERE cache.toon_id=comic.id)", arrayOf(cutoff.toString())).use { c ->
+            buildList { while (c.moveToNext()) if (c.getString(0) !in protectedIds) add(c.getString(0)) }
+        }
+        db.beginTransaction()
+        try {
+            for (id in expired) {
+                db.delete("work_detail", "toon_id=?", arrayOf(id))
+                db.delete("comic", "id=?", arrayOf(id))
+                db.delete("image", "toon_id=?", arrayOf(id))
+                db.delete("sample", "toon_id=?", arrayOf(id))
+                db.delete("detail_complete", "toon_id=?", arrayOf(id))
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
     }
 
     fun images(id: String): List<AtoonImage>? {
