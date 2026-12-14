@@ -6,6 +6,7 @@ import androidx.annotation.ColorInt
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.size
@@ -69,6 +70,7 @@ enum class MangaCover(val ratio: Float) {
         onCoverLoaded: ((DomainMangaCover, result: AsyncImagePainter.State.Success) -> Unit)? = null,
         size: Size = Size.Normal,
         scale: ContentScale = ContentScale.Crop,
+        onLongClick: (() -> Unit)? = null,
         // KMK <--
     ) {
         // KMK -->
@@ -83,7 +85,9 @@ enum class MangaCover(val ratio: Float) {
             .background(bgColor ?: CoverPlaceholderColor)
             // KMK <--
             .then(
-                if (onClick != null) {
+                if (onLongClick != null) {
+                    Modifier.combinedClickable(role = Role.Button, onClick = onClick ?: {}, onLongClick = onLongClick)
+                } else if (onClick != null) {
                     Modifier.clickable(
                         role = Role.Button,
                         onClick = onClick,
