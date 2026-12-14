@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.ui.komora.atoon
 
 import android.content.Context
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -15,6 +16,7 @@ internal class AtoonRepository private constructor(private val context: Context)
     private val detailLock = Mutex()
     private val imageLock = Mutex()
     private val downloads = Semaphore(3)
+    private val previewDownloads = Semaphore(1)
     private val workDetails = object : LinkedHashMap<String, AtoonWorkDetail>(32, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, AtoonWorkDetail>?): Boolean = size > 32
     }
@@ -83,6 +85,33 @@ internal class AtoonRepository private constructor(private val context: Context)
         val all = images(comic)
         val selected = db.sampleIndices(comic.toonId).toSet()
         all.filter { it.index in selected }
+    }
+
+    suspend fun previewSamples(detail: AtoonWorkDetail): List<AtoonImage> = withContext(Dispatchers.IO) {
+        val available = detail.previews.filter { it.index > 0 }.distinctBy { it.index }
+        available.shuffled(kotlin.random.Random(detail.comic.toonId.hashCode()))
+            .take(3).sortedBy { it.index }
+    }
+
+    suspend fun prefetchPreviews(comic: AtoonComic) {
+        previewDownloads.withPermit {
+            try {
+                val detail = workDetail(comic)
+                for (sample in previewSamples(detail)) {
+                    try {
+                        cachedImage(detail.comic, sample.url, "sample", emptySet())
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        AtoonDiagnostics.add("Preview prefetch image failed: ${sample.index + 1}; ${e.message}")
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AtoonDiagnostics.add("Preview prefetch failed: ${comic.toonId}; ${e.message}")
+            }
+        }
     }
 
     fun limitBytes(): Long = prefs.getLong("limit", 2L * 1024 * 1024 * 1024)
