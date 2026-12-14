@@ -53,6 +53,10 @@ import eu.kanade.presentation.manga.EditCoverAction
 import eu.kanade.presentation.manga.MangaScreen
 import eu.kanade.tachiyomi.ui.komora.ComicImportScreen
 import eu.kanade.tachiyomi.ui.komora.KomoraLibrary
+import eu.kanade.tachiyomi.ui.komora.KomoraDelete
+import eu.kanade.tachiyomi.ui.komora.KomoraDeleteDialog
+import eu.kanade.tachiyomi.ui.komora.KomoraErrorDialog
+import eu.kanade.tachiyomi.ui.komora.KomoraOrderScreen
 import eu.kanade.tachiyomi.ui.komora.KomoraManageScreen
 import eu.kanade.presentation.manga.components.ClearMangaDialog
 import eu.kanade.presentation.manga.components.DeleteChaptersDialog
@@ -233,6 +237,20 @@ class MangaScreen(
     ) {
         // KMK <--
         val haptic = LocalHapticFeedback.current
+        var deleteWork by remember { mutableStateOf(false) }
+        var operationError by remember { mutableStateOf<String?>(null) }
+        operationError?.let { KomoraErrorDialog(it) { operationError = null } }
+        if (deleteWork) {
+            KomoraDeleteDialog(listOf(successState.manga), { deleteWork = false }) { files ->
+                deleteWork = false
+                scope.launch {
+                    try {
+                        KomoraDelete.works(context, listOf(successState.manga), files)
+                        navigator.pop()
+                    } catch (e: CancellationException) { throw e } catch (e: Exception) { operationError = e.message ?: "삭제 실패" }
+                }
+            }
+        }
         val isHttpSource = remember { successState.source is HttpSource }
         var komoraOrigins by remember(successState.manga.url) { mutableStateOf(emptyList<String>()) }
         LaunchedEffect(successState.manga.url, successState.source.id) {
@@ -425,6 +443,8 @@ class MangaScreen(
                 }
             }.takeIf { isConfigurableSource },
             onClearManga = { screenModel.showClearMangaDialog() },
+            onKomoraDelete = { deleteWork = true }.takeIf { successState.source.id == 0L },
+            onKomoraOrder = { navigator.push(KomoraOrderScreen(successState.manga.url)); Unit }.takeIf { successState.source.id == 0L },
             onOpenMangaFolder = {
                 if (successState.mergedData == null) {
                     screenModel.openMangaFolder(screenModel.source, screenModel.manga)

@@ -57,6 +57,7 @@ class KomoraDownloadWorker(context: Context, params: WorkerParameters) : Corouti
             if (!file.isFile) return@withLock Result.failure()
             try {
                 val data = JSONObject(file.readText())
+                if (data.optBoolean("removed")) return@withLock Result.failure(workDataOf("error" to "삭제된 작품의 다운로드입니다."))
                 val entries = data.getJSONArray("entries")
                 val title = data.optString("title")
                 val group = data.optBoolean("group")
@@ -134,7 +135,23 @@ class KomoraDownloadWorker(context: Context, params: WorkerParameters) : Corouti
             resume(context, job)
         }
 
+        internal suspend fun <T> exclusive(action: suspend () -> T): T = mutex.withLock { action() }
+
+        internal fun removeTargetJobs(context: Context, target: String) {
+            val manager = WorkManager.getInstance(context)
+            folder(context).listFiles().orEmpty().filter { it.extension == "json" }.forEach { file ->
+                val data = runCatching { JSONObject(file.readText()) }.getOrNull() ?: return@forEach
+                if (data.optString("target") == target) {
+                    data.put("removed", true)
+                    write(file, data)
+                    manager.cancelUniqueWork("$TAG:${file.nameWithoutExtension}")
+                }
+            }
+        }
+
         internal fun resume(context: Context, job: String) {
+            val data = runCatching { JSONObject(File(folder(context), "$job.json").readText()) }.getOrNull() ?: return
+            if (data.optBoolean("removed")) return
             val request = OneTimeWorkRequestBuilder<KomoraDownloadWorker>()
                 .setInputData(workDataOf("job" to job))
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())

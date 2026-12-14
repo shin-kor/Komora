@@ -84,8 +84,14 @@ class SyncChaptersWithSource(
         // to a higher value than newer chapters
         var maxSeenUploadDate = 0L
 
+        val customOrder = source.isLocal() && manga.sorting == Manga.CHAPTER_SORTING_CUSTOM
+        var nextOrder = (dbChapters.maxOfOrNull { it.sourceOrder } ?: -1L) + 1L
         for (sourceChapter in sourceChapters) {
-            var chapter = sourceChapter
+            var chapter = if (customOrder) {
+                sourceChapter.copy(sourceOrder = dbChapters.find { it.url == sourceChapter.url }?.sourceOrder ?: nextOrder++)
+            } else {
+                sourceChapter
+            }
 
             // Update metadata from source if necessary.
             if (source is HttpSource) {

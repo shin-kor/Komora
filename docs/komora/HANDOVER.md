@@ -33,3 +33,6 @@
 
 ## Build 32 hotfix and DCtoon catalogue
 - Fix nonexistent new work lookup: check directory before origins/chapter scanning. Missing folder is normal for new imports; existing target validation remains strict. Existing failed queue requests can be resumed. DCtoon source opens collected library works filtered by stored DC origin, with add, chapter-add, refresh and download management. Global foreground download error dialog offers retry/dismiss; import analysis errors also show dialog. No new site or sort work in this hotfix. Live import validation remains pending.
+
+## Local deletion and chapter custom order
+- Local work delete dialog defaults to preserving files, integrated with library selection and manga toolbar. Queue targets invalidated under worker mutex. Custom chapter order stored in sourceOrder and custom flag, with sync preserving ranks when active and reader using same comparator. Dedicated editor from selection or overflow. Atoon deferred. Further source list/UI/download improvements pending.

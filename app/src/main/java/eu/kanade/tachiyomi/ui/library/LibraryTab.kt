@@ -14,6 +14,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import eu.kanade.tachiyomi.ui.komora.KomoraDelete
+import eu.kanade.tachiyomi.ui.komora.KomoraDeleteDialog
+import eu.kanade.tachiyomi.ui.komora.KomoraErrorDialog
+import kotlinx.coroutines.CancellationException
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
@@ -110,6 +116,8 @@ data object LibraryTab : Tab {
         val navigator = LocalNavigator.currentOrThrow
         val context = LocalContext.current
         val scope = rememberCoroutineScope()
+        var komoraError by remember { mutableStateOf<String?>(null) }
+        komoraError?.let { KomoraErrorDialog(it) { komoraError = null } }
         val haptic = LocalHapticFeedback.current
 
         val screenModel = rememberScreenModel { LibraryScreenModel() }
@@ -380,8 +388,20 @@ data object LibraryTab : Tab {
                 )
             }
             is LibraryScreenModel.Dialog.DeleteManga -> {
-                DeleteLibraryMangaDialog(
-                    containsLocalManga = dialog.manga.any(Manga::isLocal),
+                if (dialog.manga.any(Manga::isLocal)) {
+                    KomoraDeleteDialog(dialog.manga, onDismissRequest) { files ->
+                        onDismissRequest()
+                        screenModel.clearSelection()
+                        scope.launch {
+                            try {
+                                KomoraDelete.works(context, dialog.manga.filter(Manga::isLocal), files)
+                                val remote = dialog.manga.filterNot(Manga::isLocal)
+                                if (remote.isNotEmpty()) screenModel.removeMangas(remote, true, files)
+                            } catch (e: CancellationException) { throw e } catch (e: Exception) { komoraError = e.message ?: "삭제 실패" }
+                        }
+                    }
+                } else DeleteLibraryMangaDialog(
+                    containsLocalManga = false,
                     onDismissRequest = onDismissRequest,
                     onConfirm = { deleteManga, deleteChapter ->
                         screenModel.removeMangas(dialog.manga, deleteManga, deleteChapter)
