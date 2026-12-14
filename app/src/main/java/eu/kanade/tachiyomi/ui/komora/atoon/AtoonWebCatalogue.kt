@@ -61,7 +61,17 @@ internal object AtoonWebCatalogue {
                         stable++
                     }
                     if (count > 0 && stable >= 2) {
-                        val raw = evaluate(webView, "document.documentElement.outerHTML")
+                        val raw = evaluate(webView, """
+                            (() => {
+                                const images = document.querySelectorAll(".gallery-content .dj-img1 img");
+                                images.forEach(img => {
+                                    if (img.currentSrc && img.complete && img.naturalWidth > 0) {
+                                        img.setAttribute("data-komora-current-src", img.currentSrc);
+                                    }
+                                });
+                                return document.documentElement.outerHTML;
+                            })()
+                        """.trimIndent())
                         val html = JSONTokener(raw).nextValue() as? String ?: error("WebView HTML unavailable")
                         val finalUrl = webView.url ?: url
                         val finalOrigin = checkNotNull(finalUrl.toHttpUrlOrNull())
