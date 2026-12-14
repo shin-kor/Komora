@@ -1,6 +1,10 @@
 package eu.kanade.tachiyomi.ui.komora.atoon
 
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import android.graphics.Bitmap
+import android.os.SystemClock
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
@@ -127,17 +131,20 @@ internal fun AtoonPreviewDialog(
     generation: Int = 0,
     onDismiss: () -> Unit,
 ) {
-    var detail by remember(comic.toonId, generation) { mutableStateOf<AtoonWorkDetail?>(null) }
-    var samples by remember(comic.toonId, generation) { mutableStateOf(emptyList<AtoonImage>()) }
+    val started = remember(comic.toonId) { SystemClock.elapsedRealtime() }
+    val ready = remember(comic.toonId, generation) { repo.readyDetail(comic) }
+    var detail by remember(comic.toonId, generation) { mutableStateOf(ready) }
+    var samples by remember(comic.toonId, generation) { mutableStateOf(ready?.let { repo.previewSamples(it) }.orEmpty()) }
     var error by remember(comic.toonId, generation) { mutableStateOf<String?>(null) }
     var retry by remember { mutableStateOf(0) }
     LaunchedEffect(comic.toonId, generation, retry) {
         error = null
-        detail = null
+        if (retry > 0) detail = null
         try {
             val loaded = repo.workDetail(comic, refresh = retry > 0)
             samples = repo.previewSamples(loaded)
             detail = loaded
+            AtoonDiagnostics.add("Preview metadata ready: ${SystemClock.elapsedRealtime() - started} ms")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -166,10 +173,23 @@ internal fun AtoonPreviewDialog(
                         if (samples.isEmpty()) item { Text("미리보기 없음") }
                         items(samples, key = { it.index }) { page ->
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                CachedDetailImage(
-                                    repo, info.comic, page.url, "sample",
-                                    Modifier.fillMaxWidth().height(240.dp), generation,
-                                )
+                                val bitmap by produceState<Bitmap?>(repo.readyBitmap(info.comic, page.url), page.url, retry) {
+                                    try {
+                                        if (value == null) value = repo.decodePreview(info.comic, page.url)
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (e: Exception) {
+                                        AtoonDiagnostics.add("Preview display failed: ${e.message}")
+                                    }
+                                }
+                                val image = bitmap
+                                if (image != null) {
+                                    Image(image.asImageBitmap(), contentDescription = "미리보기",
+                                        modifier = Modifier.fillMaxWidth().height(240.dp), contentScale = ContentScale.Fit)
+                                } else {
+                                    CachedDetailImage(repo, info.comic, page.url, "sample",
+                                        Modifier.fillMaxWidth().height(240.dp), generation)
+                                }
                                 Text("${page.index + 1} 페이지")
                             }
                         }
