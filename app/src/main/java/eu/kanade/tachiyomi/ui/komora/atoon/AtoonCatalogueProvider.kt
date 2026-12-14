@@ -18,28 +18,7 @@ internal class AtoonCatalogueProvider(override val baseUrl: String) : AtoonProvi
     override suspend fun main(query: AtoonQuery, cursor: String?): AtoonMainPage {
         val url = cursor?.toHttpUrl() ?: AtoonSearch.url(baseUrl, query.kind, query.text)
         require(url.scheme == origin.scheme && url.host == origin.host && url.port == origin.port)
-        AtoonDiagnostics.add("GET $url (OkHttp)")
-        val request = Request.Builder().url(url).build()
-        val direct = try {
-            client.newCall(request).execute().use { response ->
-            AtoonDiagnostics.add("HTTP ${response.code}; final URL: ${response.request.url}; protocol: ${response.protocol}; content-type: ${response.header("Content-Type")}")
-            AtoonDiagnostics.add("User-Agent: ${response.request.header("User-Agent") ?: "(none)"}")
-            check(response.isSuccessful) { "목록 조회 실패: HTTP ${response.code}" }
-            val html = checkNotNull(response.body).string()
-            AtoonDiagnostics.add("HTML chars: ${html.length}")
-            parse(html, response.request.url.toString())
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            AtoonDiagnostics.add("OkHttp failed: ${e.javaClass.simpleName}: ${e.message}")
-            null
-        }
-        if (direct != null && (direct.comics.isNotEmpty() || query.kind != null)) {
-            AtoonDiagnostics.add("Catalogue source: OkHttp")
-            return direct
-        }
-        AtoonDiagnostics.add("OkHttp catalogue empty or unavailable; trying WebView")
+        AtoonDiagnostics.add("Catalogue GET $url (WebView only)")
         val rendered = try {
             AtoonWebCatalogue.load(url.toString())
         } catch (e: TimeoutCancellationException) {
