@@ -50,16 +50,20 @@ import java.io.File
 import tachiyomi.presentation.core.components.material.Scaffold
 
 internal class AtoonMainScreen : Screen() {
+    private var rows by mutableStateOf(emptyList<AtoonComic>())
+    private var cursor by mutableStateOf<String?>(null)
+    private var coverGeneration by mutableStateOf(0)
+    private var savedIndex = 0
+    private var savedOffset = 0
+    private var loadedBase: String? = null
+
     @Composable
     override fun Content() {
         val context = LocalContext.current
         val navigator = LocalNavigator.currentOrThrow
         val repo = remember { AtoonRepository.get(context) }
         val scope = rememberCoroutineScope()
-        val state = rememberLazyListState()
-        var rows by remember { mutableStateOf(emptyList<AtoonComic>()) }
-        var cursor by remember { mutableStateOf<String?>(null) }
-        var coverGeneration by remember { mutableStateOf(0) }
+        val state = rememberLazyListState(savedIndex, savedOffset)
         var busy by remember { mutableStateOf(false) }
         var error by remember { mutableStateOf<String?>(null) }
         fun fetch(reset: Boolean) {
@@ -73,6 +77,8 @@ internal class AtoonMainScreen : Screen() {
                     rows = ((if (reset) emptyList() else rows) + page.comics).distinctBy { it.toonId }
                     AtoonDiagnostics.add("UI displayed rows: ${rows.size}; received: ${page.comics.size}")
                     cursor = page.next.takeUnless { !reset && it == cursor }
+                    loadedBase = AtoonSettings.baseUrl(context)
+                    if (reset) state.scrollToItem(0)
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) {
                     AtoonDiagnostics.add("Failure: ${e.javaClass.name}: ${e.message}; cause: ${e.cause}")
@@ -82,7 +88,15 @@ internal class AtoonMainScreen : Screen() {
             }
         }
 
-        LaunchedEffect(Unit) { fetch(true) }
+        LaunchedEffect(Unit) {
+            if (rows.isEmpty() || loadedBase != AtoonSettings.baseUrl(context)) fetch(true)
+        }
+        LaunchedEffect(state) {
+            snapshotFlow { state.firstVisibleItemIndex to state.firstVisibleItemScrollOffset }.collect { (index, offset) ->
+                savedIndex = index
+                savedOffset = offset
+            }
+        }
         LaunchedEffect(state, cursor, busy) {
             if (cursor != null && !busy) snapshotFlow { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }.collect { last ->
                 if (last >= 0 && last >= rows.size - 3) fetch(false)
@@ -128,7 +142,7 @@ internal class AtoonMainScreen : Screen() {
                                     model = cover,
                                     contentDescription = "표지",
                                     modifier = Modifier.width(112.dp).height(168.dp)
-                                        .combinedClickable(onClick = { navigator.push(AtoonDetailScreen(comic.toonId)) }),
+                                        .combinedClickable(onClick = { savedIndex = state.firstVisibleItemIndex; savedOffset = state.firstVisibleItemScrollOffset; navigator.push(AtoonDetailScreen(comic.toonId)) }),
                                     contentScale = ContentScale.Fit,
                                     onSuccess = { AtoonDiagnostics.add("Cover displayed: ${comic.toonId}") },
                                     onError = { state ->
@@ -138,7 +152,7 @@ internal class AtoonMainScreen : Screen() {
                                         }
                                     },
                                 )
-                                Column(Modifier.weight(1f).combinedClickable(onClick = { navigator.push(AtoonDetailScreen(comic.toonId)) })) {
+                                Column(Modifier.weight(1f).combinedClickable(onClick = { savedIndex = state.firstVisibleItemIndex; savedOffset = state.firstVisibleItemScrollOffset; navigator.push(AtoonDetailScreen(comic.toonId)) })) {
                                     Text(comic.title, style = MaterialTheme.typography.titleMedium)
                                     Text(comic.authors.joinToString(", "))
                                     Text(listOf(comic.language, comic.category, comic.date).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
