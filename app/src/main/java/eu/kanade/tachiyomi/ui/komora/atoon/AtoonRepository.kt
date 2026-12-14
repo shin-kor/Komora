@@ -3,6 +3,8 @@ package eu.kanade.tachiyomi.ui.komora.atoon
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -12,6 +14,11 @@ internal class AtoonRepository private constructor(private val context: Context)
     private val db = AtoonDatabase(context)
     private val detailLock = Mutex()
     private val imageLock = Mutex()
+    private val downloads = Semaphore(3)
+    private val workDetails = object : LinkedHashMap<String, AtoonWorkDetail>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, AtoonWorkDetail>?): Boolean = size > 32
+    }
+    private val detailCacheLock = Mutex()
     private val directory = File(context.filesDir, "atoon-images")
     private val prefs = context.getSharedPreferences("atoon-cache", 0)
 
@@ -38,6 +45,19 @@ internal class AtoonRepository private constructor(private val context: Context)
     }
 
     suspend fun comic(id: String): AtoonComic? = withContext(Dispatchers.IO) { db.comics(listOf(id)).firstOrNull() }
+
+    suspend fun workDetail(comic: AtoonComic, refresh: Boolean = false): AtoonWorkDetail = withContext(Dispatchers.IO) {
+        detailCacheLock.withLock {
+            val key = comic.detailUrl
+            if (!refresh) {
+                workDetails[key]?.let {
+                    AtoonDiagnostics.add("Detail memory cache hit: ${comic.toonId}")
+                    return@withLock it
+                }
+            }
+            AtoonDetailLoader.load(comic).also { workDetails[key] = it }
+        }
+    }
 
     suspend fun images(comic: AtoonComic): List<AtoonImage> = withContext(Dispatchers.IO) {
         detailLock.withLock {
@@ -68,27 +88,34 @@ internal class AtoonRepository private constructor(private val context: Context)
     fun limitBytes(): Long = prefs.getLong("limit", 2L * 1024 * 1024 * 1024)
 
     suspend fun cachedImage(comic: AtoonComic, url: String, kind: String, protectedIds: Set<String>): File = withContext(Dispatchers.IO) {
-        imageLock.withLock {
-            require(kind in setOf("cover", "sample", "reader"))
-            val key = MessageDigest.getInstance("SHA-256").digest((comic.toonId + "|" + kind + "|" + url).toByteArray()).joinToString("") { "%02x".format(it) }
-            directory.mkdirs()
-            val target = File(directory, key)
-            if (target.isFile && target.length() > 0) {
-                db.touch(key)
-                AtoonDiagnostics.add("Image cache hit: $kind; ${comic.toonId}; bytes: ${target.length()}")
-                return@withLock target
-            }
+        require(kind in setOf("cover", "sample", "reader"))
+        val key = MessageDigest.getInstance("SHA-256").digest((comic.toonId + "|" + kind + "|" + url).toByteArray()).joinToString("") { "%02x".format(it) }
+        val target = File(directory, key)
+        fun existing(): File? {
+            if (!target.isFile || target.length() <= 0) return null
+            db.touch(key)
+            AtoonDiagnostics.add("Image cache hit: $kind; ${comic.toonId}; bytes: ${target.length()}")
+            return target
+        }
+        imageLock.withLock { existing() }?.let { return@withContext it }
+        downloads.withPermit {
+            imageLock.withLock { existing() }?.let { return@withPermit it }
+            AtoonDiagnostics.add("Image cache miss: $kind; ${comic.toonId}")
             val bytes = checkNotNull(provider) { "Atoon 사이트 연동 준비 중" }.image(url, comic.detailUrl)
             require(bytes.isNotEmpty())
-            val temp = File(directory, key + ".tmp")
-            try {
-                temp.writeBytes(bytes)
-                check(temp.renameTo(target)) { "이미지 캐시 저장 실패" }
-                db.putCache(AtoonDatabase.CacheRow(key, comic.toonId, kind, target.length()))
-            } finally { temp.delete() }
-            trim(protectedIds, key)
-            AtoonDiagnostics.add("Image cache stored: $kind; ${comic.toonId}; bytes: ${target.length()}")
-            target
+            imageLock.withLock {
+                existing()?.let { return@withLock it }
+                directory.mkdirs()
+                val temp = File(directory, key + ".tmp")
+                try {
+                    temp.writeBytes(bytes)
+                    check(temp.renameTo(target)) { "이미지 캐시 저장 실패" }
+                    db.putCache(AtoonDatabase.CacheRow(key, comic.toonId, kind, target.length()))
+                } finally { temp.delete() }
+                trim(protectedIds, key)
+                AtoonDiagnostics.add("Image cache stored: $kind; ${comic.toonId}; bytes: ${target.length()}")
+                target
+            }
         }
     }
 
