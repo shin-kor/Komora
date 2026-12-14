@@ -61,14 +61,19 @@ internal class AtoonMainScreen : Screen() {
         var error by remember { mutableStateOf<String?>(null) }
         fun fetch(reset: Boolean) {
             if (busy || (!reset && cursor == null)) return
+            AtoonDiagnostics.add("UI refresh=$reset; current rows=${rows.size}; cursor=$cursor")
             busy = true
             scope.launch {
                 try {
                     val page = repo.main(AtoonQuery(), if (reset) null else cursor)
                     rows = ((if (reset) emptyList() else rows) + page.comics).distinctBy { it.toonId }
+                    AtoonDiagnostics.add("UI displayed rows: ${rows.size}; received: ${page.comics.size}")
                     cursor = page.next.takeUnless { !reset && it == cursor }
                 } catch (e: CancellationException) { throw e }
-                catch (e: Exception) { cursor = null; error = e.message ?: "목록 조회 실패" }
+                catch (e: Exception) {
+                    AtoonDiagnostics.add("Failure: ${e.javaClass.name}: ${e.message}; cause: ${e.cause}")
+                    cursor = null; error = e.message ?: "목록 조회 실패"
+                }
                 finally { busy = false }
             }
         }
@@ -89,8 +94,10 @@ internal class AtoonMainScreen : Screen() {
             AppBar(title = "Atoon", navigateUp = { navigator.pop() }, actions = {
                 IconButton(enabled = !busy, onClick = { fetch(true) }) { Icon(Icons.Outlined.Refresh, "새로고침") }
                 TextButton(onClick = {
+                    AtoonDiagnostics.add("WebView open: ${AtoonSettings.baseUrl(context)}")
                     navigator.push(WebViewScreen(url = AtoonSettings.baseUrl(context), initialTitle = "Atoon"))
                 }) { Text("WebView") }
+                TextButton(onClick = { navigator.push(AtoonLogScreen()) }) { Text("로그") }
                 IconButton(onClick = { navigator.push(AtoonSettingsScreen()) }) { Icon(Icons.Outlined.Settings, "설정") }
             })
         }) { padding ->
