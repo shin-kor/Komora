@@ -26,7 +26,7 @@ internal class UrlComicImporter(private val storage: StorageManager) {
         val canonical = extractor.canonicalUrl(uri.toString())
         var comic = if (!discoverSeries && extractor == DCtoonComicExtractor) {
             require(extractor.supports(URI(document.location()).host.orEmpty().lowercase())) { "지원하지 않는 이동 주소입니다." }
-            extractor.extractPage(canonical, document, false)
+            DCtoonComicExtractor.extractPage(canonical, document, false)
         } else ComicExtractors.extract(extractor, canonical, document)
         if (discoverSeries && extractor == DCtoonComicExtractor && (comic.isIndex || comic.images.isEmpty() ||
                 Regex("링크\\s*(정리|모음)|회차\\s*정리|목차").containsMatchIn(comic.title))) {
