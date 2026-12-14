@@ -66,3 +66,6 @@
 
 ## Search history
 - Add separate history icon to 신규 회차. Retain latest 5 scans, checkpoint all parsed regular posts from each fetched page including outside-date rows, historical per-work matching statuses, error and cancellation. Details support title/URL filter, copy/open, manual recommendation to enabled existing DCtoon work, exclude recovery only on explicit manual selection. No network-free reanalysis, no main screen redesign. Notices/ads and unparseable rows are not recorded by current crawler. Existing #44 history unavailable. Automated tests paused.
+
+## Recommendation tab visual polish
+- UI only: compact summary, existing MangaCover.Book, expandable work headers, compact chapter rows, edit/download buttons, secondary actions in overflow, long-press selection with native AppBar action mode, bottom batch action, progress indicator, empty/loading states. Keep direct history icon and date/refresh actions. No matching, crawler, storage, exclusion or download worker changes. Actual visual/device verification pending.

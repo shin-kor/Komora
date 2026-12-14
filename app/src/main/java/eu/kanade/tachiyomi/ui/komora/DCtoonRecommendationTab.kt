@@ -1,6 +1,33 @@
 package eu.kanade.tachiyomi.ui.komora
 
 import android.app.DatePickerDialog
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.SelectAll
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Surface
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.ui.text.style.TextOverflow
+import eu.kanade.presentation.manga.components.MangaCover
+import tachiyomi.domain.manga.repository.MangaRepository
+import tachiyomi.domain.manga.model.Manga
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.animation.graphics.res.animatedVectorResource
 import androidx.compose.animation.graphics.res.rememberAnimatedVectorPainter
 import androidx.compose.animation.graphics.vector.AnimatedImageVector
@@ -103,6 +130,17 @@ internal data object DCtoonRecommendationTab : Tab {
         var edit by remember { mutableStateOf<DCtoonRecommendation?>(null) }
         var name by remember { mutableStateOf("") }
         var pending by remember { mutableStateOf(emptySet<String>()) }
+        var covers by remember { mutableStateOf<Map<Long, Manga>>(emptyMap()) }
+        var loaded by remember { mutableStateOf(false) }
+        var overflow by remember { mutableStateOf(false) }
+        val snackbar = remember { SnackbarHostState() }
+        val selectionMode = selected.isNotEmpty()
+        BackHandler(selectionMode) { selected = emptySet() }
+        LaunchedEffect(works) {
+            covers = withContext(Dispatchers.IO) {
+                Injekt.get<MangaRepository>().getFavorites().associateBy { it.id }
+            }
+        }
         val active = remember(jobs) {
             jobs.filter { !it.state.isFinished }.flatMap { info ->
                 val tag = info.tags.firstOrNull { it.startsWith(KomoraDownloadWorker.TAG + ":") } ?: return@flatMap emptyList()
@@ -117,6 +155,7 @@ internal data object DCtoonRecommendationTab : Tab {
                 DCtoonRecommendations.reconcile(app)
                 works = DCtoonRecommendations.works(app)
                 pending = pending.intersect(active)
+                loaded = true
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { error = e.message ?: "추천 목록 조회 실패" }
             (context as? MainActivity)?.ready = true
@@ -134,13 +173,14 @@ internal data object DCtoonRecommendationTab : Tab {
                     pending = pending + group.map { it.key }
                 }
                 selected = selected - eligible.map { it.key }.toSet()
-                progress = "다운로드 대기열에 " + eligible.size + "개 회차 추가"
+                scope.launch { snackbar.showSnackbar("다운로드 대기열에 " + eligible.size + "개 회차 추가") }
             } catch (e: Exception) { error = e.message ?: "다운로드 등록 실패" }
         }
         fun search() {
             if (busy) return
             busy = true
             progress = "개념글 탐색 준비 중"
+            selected = emptySet()
             scan = scope.launch {
                 try {
                     val count = DCtoonRecommendations.scan(app, from) { page, found ->
@@ -163,85 +203,175 @@ internal data object DCtoonRecommendationTab : Tab {
                 }) { Text("저장") } },
                 dismissButton = { TextButton(onClick = { edit = null }) { Text("취소") } })
         }
-        Scaffold(topBar = {
-            AppBar(title = "신규 회차", actions = {
-                IconButton(enabled = !busy, onClick = { navigator.push(DCtoonSearchHistoryScreen()) }) { Icon(Icons.Outlined.History, "검색 이력") }
-                IconButton(enabled = !busy, onClick = {
-                    DatePickerDialog(context, { _, year, month, day ->
-                        from = LocalDate.of(year, month + 1, day)
-                        DCtoonRecommendations.setStartDate(app, from)
-                    }, from.year, from.monthValue - 1, from.dayOfMonth).apply {
-                        datePicker.maxDate = System.currentTimeMillis()
-                    }.show()
-                }) { Icon(Icons.Outlined.DateRange, "탐색 시작일") }
-                IconButton(enabled = !busy, onClick = { navigator.push(DCtoonRecommendationSettingsScreen()) }) { Icon(Icons.Outlined.Settings, "작품별 탐색 설정") }
-                IconButton(enabled = !busy, onClick = { search() }) { Icon(Icons.Outlined.Refresh, "개념글 탐색") }
-            })
-        }, bottomBar = {
-            if (!excluded && selected.isNotEmpty()) Button(modifier = Modifier.fillMaxWidth().padding(12.dp),
-                onClick = { download(available.filter { it.key in selected }) }) { Text("선택한 회차 다운로드 (" + selected.size + ")") }
-        }) { padding ->
-            LazyColumn(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                item {
-                    Text("comic_new6 · 개념글", style = MaterialTheme.typography.titleMedium)
-                    Text("탐색 기간: " + from + " ~ " + DCtoonRecommendations.today())
-                    Text("마지막 탐색: " + last.ifBlank { "없음" }, style = MaterialTheme.typography.bodySmall)
-                    if (progress.isNotBlank()) Text(progress)
-                    if (busy) {
-                        LinearProgressIndicator(Modifier.fillMaxWidth())
-                        TextButton(onClick = { scan?.cancel() }) { Text("탐색 중지") }
+        fun toggle(row: DCtoonRecommendation) {
+            if (!excluded && !isPending(row)) selected = if (row.key in selected) selected - row.key else selected + row.key
+        }
+        fun open(row: DCtoonRecommendation) {
+            try { uriHandler.openUri(row.url) } catch (_: Exception) { error = "원본 URL 열기 실패" }
+        }
+        fun exclude(row: DCtoonRecommendation) {
+            scope.launch {
+                try {
+                    DCtoonRecommendations.change(app, row.key, excluded = !row.excluded)
+                    selected = selected - row.key
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { error = e.message ?: "추천 상태 변경 실패" }
+            }
+        }
+        fun pickDate() {
+            DatePickerDialog(context, { _, year, month, day ->
+                from = LocalDate.of(year, month + 1, day)
+                DCtoonRecommendations.setStartDate(app, from)
+            }, from.year, from.monthValue - 1, from.dayOfMonth).apply {
+                datePicker.maxDate = System.currentTimeMillis()
+            }.show()
+        }
+        Scaffold(
+            topBar = {
+                if (selectionMode) {
+                    AppBar(title = "신규 회차", actionModeCounter = selected.size, onCancelActionMode = { selected = emptySet() },
+                        actionModeActions = {
+                            IconButton(onClick = { selected = available.filterNot(::isPending).map { it.key }.toSet() }) {
+                                Icon(Icons.Outlined.SelectAll, "전체 선택")
+                            }
+                            IconButton(onClick = { download(available.filter { it.key in selected }) }) {
+                                Icon(Icons.Outlined.Download, "선택 회차 다운로드")
+                            }
+                        })
+                } else {
+                    AppBar(title = "신규 회차", actions = {
+                        IconButton(enabled = !busy, onClick = { navigator.push(DCtoonSearchHistoryScreen()) }) { Icon(Icons.Outlined.History, "검색 이력") }
+                        IconButton(enabled = !busy, onClick = { pickDate() }) { Icon(Icons.Outlined.DateRange, "탐색 시작일") }
+                        IconButton(enabled = !busy, onClick = { search() }) { Icon(Icons.Outlined.Refresh, "개념글 탐색") }
+                        Box {
+                            IconButton(onClick = { overflow = true }) { Icon(Icons.Outlined.MoreVert, "더보기") }
+                            DropdownMenu(expanded = overflow, onDismissRequest = { overflow = false }) {
+                                DropdownMenuItem(text = { Text("작품별 탐색 설정") }, enabled = !busy, onClick = { overflow = false; navigator.push(DCtoonRecommendationSettingsScreen()) })
+                                DropdownMenuItem(text = { Text(if (excluded) "추천 목록" else "제외 목록") }, onClick = { overflow = false; excluded = !excluded; selected = emptySet() })
+                                DropdownMenuItem(text = { Text("다운로드 관리") }, onClick = { overflow = false; navigator.push(KomoraDownloadScreen()) })
+                                DropdownMenuItem(text = { Text("전체 선택") }, enabled = !excluded && available.any { !isPending(it) },
+                                    onClick = { overflow = false; selected = available.filterNot(::isPending).map { it.key }.toSet() })
+                            }
+                        }
+                    })
+                }
+            },
+            snackbarHost = { SnackbarHost(snackbar) },
+            bottomBar = {
+                if (selectionMode) Surface(tonalElevation = 3.dp) {
+                    Button(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                        onClick = { download(available.filter { it.key in selected }) }) {
+                        Text("선택한 " + selected.size + "개 회차 다운로드")
                     }
-                    Row {
-                        TextButton(onClick = { excluded = false; selected = emptySet() }) { Text(if (!excluded) "✓ 추천 목록" else "추천 목록") }
-                        TextButton(onClick = { excluded = true; selected = emptySet() }) { Text(if (excluded) "✓ 제외 목록" else "제외 목록") }
+                }
+            },
+        ) { padding ->
+            LazyColumn(Modifier.fillMaxSize().padding(padding)) {
+                item(key = "summary") {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(if (excluded) "제외 목록" else "추천 회차 " + available.size + "개", style = MaterialTheme.typography.titleMedium)
+                                Text("개념글 · " + from + " ~ " + DCtoonRecommendations.today(),
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("마지막 탐색: " + last.ifBlank { "없음" },
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            if (excluded) TextButton(onClick = { excluded = false }) { Text("추천 목록") }
+                        }
+                        if (busy) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(progress, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                                TextButton(onClick = { scan?.cancel() }) { Text("중지") }
+                            }
+                            LinearProgressIndicator(Modifier.fillMaxWidth())
+                        } else if (progress.isNotBlank()) {
+                            Text(progress, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
-                    if (!excluded) Row {
-                        TextButton(onClick = { selected = available.filterNot(::isPending).map { it.key }.toSet() }) { Text("전체 선택") }
-                        TextButton(onClick = { selected = emptySet() }) { Text("선택 해제") }
+                    HorizontalDivider()
+                }
+                if (!loaded && available.isEmpty()) item {
+                    Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                }
+                if (loaded && available.isEmpty()) item {
+                    Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Outlined.CheckCircle, null, Modifier.size(40.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(if (excluded) "제외한 게시글이 없습니다" else "추천 회차가 없습니다", style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.padding(top = 12.dp))
+                        if (!excluded) TextButton(enabled = !busy, onClick = { search() }) { Text("개념글 탐색") }
                     }
-                    if (available.isEmpty()) Text(if (excluded) "제외한 게시글이 없습니다." else "추천 회차가 없습니다. 새로고침으로 탐색하세요.")
                 }
                 available.groupBy { it.mangaId }.values.sortedBy { it.first().workTitle }.forEach { group ->
                     val first = group.first()
+                    val expanded = first.mangaId !in collapsed
                     item(key = "work-" + first.mangaId) {
-                        HorizontalDivider()
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(onClick = { navigator.push(MangaScreen(first.mangaId)) }, modifier = Modifier.weight(1f)) { Text(first.workTitle) }
-                            TextButton(onClick = {
-                                collapsed = if (first.mangaId in collapsed) collapsed - first.mangaId else collapsed + first.mangaId
-                            }) { Text(group.size.toString() + "개 " + if (first.mangaId in collapsed) "펼치기" else "접기") }
+                        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                            Row(Modifier.fillMaxWidth().clickable {
+                                collapsed = if (expanded) collapsed + first.mangaId else collapsed - first.mangaId
+                            }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                covers[first.mangaId]?.let { manga ->
+                                    MangaCover.Book(modifier = Modifier.width(42.dp), data = manga,
+                                        onClick = { navigator.push(MangaScreen(first.mangaId)) })
+                                }
+                                Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                                    Text(first.workTitle, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text(group.size.toString() + "개 회차", style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                if (selectionMode && !excluded) {
+                                    val keys = group.filterNot(::isPending).map { it.key }.toSet()
+                                    Checkbox(checked = keys.isNotEmpty() && keys.all { it in selected }, enabled = keys.isNotEmpty(),
+                                        onCheckedChange = { checked -> selected = if (checked) selected + keys else selected - keys })
+                                }
+                                Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                                    if (expanded) "접기" else "펼치기")
+                            }
                         }
                     }
-                    if (first.mangaId !in collapsed) items(group.sortedByDescending { it.date }, key = { it.key }) { row ->
+                    if (expanded) items(group.sortedByDescending { it.date }, key = { it.key }) { row ->
                         val running = isPending(row)
-                        Column {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (!excluded) Checkbox(checked = row.key in selected, enabled = !running, onCheckedChange = {
-                                    selected = if (it) selected + row.key else selected - row.key
-                                })
-                                Column(Modifier.weight(1f)) {
-                                    Text(row.name, style = MaterialTheme.typography.titleSmall)
-                                    if (row.title != row.name) Text(row.title, style = MaterialTheme.typography.bodySmall)
-                                    Text(row.date + if (running) " · 다운로드 대기/진행 중" else "", style = MaterialTheme.typography.bodySmall)
+                        var menu by remember(row.key) { mutableStateOf(false) }
+                        val chosen = row.key in selected
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .background(if (chosen) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface)
+                                .combinedClickable(onClick = {
+                                    if (selectionMode) toggle(row) else open(row)
+                                }, onLongClick = { if (!excluded) toggle(row) else menu = true })
+                                .heightIn(min = 64.dp)
+                                .padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (selectionMode && !excluded) Checkbox(checked = chosen, enabled = !running, onCheckedChange = { toggle(row) })
+                            Column(Modifier.weight(1f).padding(start = if (selectionMode) 0.dp else 8.dp)) {
+                                Text(row.name, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                if (row.title != row.name) Text(row.title, style = MaterialTheme.typography.bodySmall, maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(row.date + if (running) " · 다운로드 진행 중" else "", style = MaterialTheme.typography.labelSmall,
+                                    color = if (running) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            if (!selectionMode && !excluded) {
+                                IconButton(enabled = !running, onClick = { edit = row; name = row.name }, modifier = Modifier.size(40.dp)) {
+                                    Icon(Icons.Outlined.Edit, "회차명 수정", Modifier.size(20.dp))
                                 }
-                                if (!excluded) {
-                                    IconButton(enabled = !running, onClick = { edit = row; name = row.name }) { Icon(Icons.Outlined.Edit, "회차명 수정") }
-                                    IconButton(enabled = !running, onClick = { download(listOf(row)) }) { Icon(Icons.Outlined.Download, "다운로드") }
+                                IconButton(enabled = !running, onClick = { download(listOf(row)) }, modifier = Modifier.size(40.dp)) {
+                                    if (running) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                                    else Icon(Icons.Outlined.Download, "다운로드", Modifier.size(20.dp))
                                 }
                             }
-                            Row {
-                                TextButton(onClick = {
-                                    try { uriHandler.openUri(row.url) } catch (_: Exception) { error = "원본 URL 열기 실패" }
-                                }) { Text("원본 열기") }
-                                TextButton(enabled = !running, onClick = {
-                                    scope.launch {
-                                        DCtoonRecommendations.change(app, row.key, excluded = !row.excluded)
-                                        selected = selected - row.key
-                                    }
-                                }) { Text(if (excluded) "추천 복구" else "추천 제외") }
+                            if (!selectionMode) Box {
+                                IconButton(onClick = { menu = true }, modifier = Modifier.size(40.dp)) {
+                                    Icon(Icons.Outlined.MoreVert, "회차 메뉴", Modifier.size(20.dp))
+                                }
+                                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                    DropdownMenuItem(text = { Text("원본 열기") }, onClick = { menu = false; open(row) })
+                                    DropdownMenuItem(text = { Text(if (excluded) "추천 복구" else "추천 제외") }, enabled = !running,
+                                        onClick = { menu = false; exclude(row) })
+                                }
                             }
-                            HorizontalDivider()
                         }
+                        HorizontalDivider(Modifier.padding(start = 24.dp))
                     }
                 }
             }
