@@ -5,6 +5,17 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.Button
+import androidx.compose.runtime.collectAsState
+import eu.kanade.tachiyomi.data.download.DownloadManager
+import eu.kanade.tachiyomi.ui.manga.MangaScreen
+import eu.kanade.domain.manga.interactor.UpdateManga
+import tachiyomi.domain.category.interactor.GetCategories
+import tachiyomi.domain.category.interactor.SetMangaCategories
+import tachiyomi.domain.library.service.LibraryPreferences
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Arrangement
@@ -65,6 +76,13 @@ internal class AtoonDetailScreen(private val comicId: String) : Screen() {
         val repo = remember { AtoonRepository.get(context) }
         val scope = rememberCoroutineScope()
         var previewComic by remember { mutableStateOf<AtoonComic?>(null) }
+        val downloads = remember { Injekt.get<DownloadManager>() }
+        val queue by downloads.queueState.collectAsState()
+        var registered by remember { mutableStateOf<Manga?>(null) }
+        var registeredChapter by remember { mutableStateOf<Chapter?>(null) }
+        var downloaded by remember { mutableStateOf(false) }
+        var message by remember { mutableStateOf<String?>(null) }
+        var actionBusy by remember { mutableStateOf(false) }
         var opening by remember { mutableStateOf(false) }
         var detail by remember { mutableStateOf<AtoonWorkDetail?>(null) }
         var original by remember { mutableStateOf<AtoonComic?>(null) }
@@ -77,6 +95,8 @@ internal class AtoonDetailScreen(private val comicId: String) : Screen() {
             try {
                 val comic = checkNotNull(repo.comic(comicId)) { "작품 정보를 찾을 수 없습니다." }
                 original = comic
+                registered = Injekt.get<MangaRepository>().getMangaByUrlAndSourceId(comic.toonId, AtoonSource.ID)
+                registeredChapter = registered?.let { Injekt.get<ChapterRepository>().getChapterByUrlAndMangaId(comic.toonId, it.id) }
                 detail = repo.workDetail(comic, refresh = generation > 0)
             } catch (e: CancellationException) {
                 throw e
@@ -85,6 +105,41 @@ internal class AtoonDetailScreen(private val comicId: String) : Screen() {
                 AtoonDiagnostics.add("Detail failure: ${e.javaClass.simpleName}: ${e.message}")
             } finally {
                 loading = false
+            }
+        }
+        LaunchedEffect(registered?.id, registeredChapter?.id, queue) {
+            val manga = registered
+            val chapter = registeredChapter
+            if (manga == null || chapter == null) {
+                downloaded = false
+            } else {
+                while (true) {
+                    downloaded = withContext(Dispatchers.IO) {
+                        downloads.isChapterDownloaded(chapter.name, chapter.scanlator, chapter.url, manga.ogTitle, manga.source)
+                    }
+                    delay(1500)
+                }
+            }
+        }
+        fun runAction(comic: AtoonComic, action: suspend (Manga, Chapter) -> Unit) {
+            if (actionBusy || opening) return
+            actionBusy = true
+            failure = null
+            message = null
+            scope.launch {
+                try {
+                    val (manga, chapter) = ensureAtoonChapter(comic)
+                    registered = manga
+                    registeredChapter = chapter
+                    action(manga, chapter)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    failure = e.message ?: "작업 실패"
+                    AtoonDiagnostics.add("Atoon action failure: ${e.message}")
+                } finally {
+                    actionBusy = false
+                }
             }
         }
         previewComic?.let { comic ->
@@ -125,7 +180,7 @@ internal class AtoonDetailScreen(private val comicId: String) : Screen() {
                         if (comic.tags.isEmpty()) {
                             Text("없음", style = MaterialTheme.typography.bodyMedium)
                         } else {
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp, bottom = 8.dp)) {
                                 comic.tags.forEach { tag ->
                                     androidx.compose.material3.Surface(
                                         shape = RoundedCornerShape(8.dp),
@@ -139,13 +194,46 @@ internal class AtoonDetailScreen(private val comicId: String) : Screen() {
                         if (!info?.characters.isNullOrEmpty()) Text("캐릭터: ${info?.characters?.joinToString(", ")}")
                     }
                     item {
-                        OutlinedButton(onClick = {
-                            navigator.push(WebViewScreen(url = comic.detailUrl, initialTitle = comic.title))
-                        }) { Text("원본 상세 화면") }
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    enabled = !actionBusy && !opening,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        runAction(comic) { manga, _ ->
+                                            if (manga.favorite) {
+                                                navigator.push(MangaScreen(manga.id, fromSource = true))
+                                            } else {
+                                                val categories = Injekt.get<GetCategories>().await()
+                                                val defaultId = Injekt.get<LibraryPreferences>().defaultCategory().get().toLong()
+                                                val category = categories.find { it.id == defaultId }
+                                                if (category == null && defaultId != 0L && categories.isNotEmpty()) {
+                                                    navigator.push(MangaScreen(manga.id, fromSource = true))
+                                                } else {
+                                                    check(Injekt.get<UpdateManga>().awaitUpdateFavorite(manga.id, true)) { "서재 추가 실패" }
+                                                    Injekt.get<SetMangaCategories>().await(manga.id, category?.let { listOf(it.id) } ?: emptyList())
+                                                    registered = manga.copy(favorite = true)
+                                                    message = "서재에 추가했습니다."
+                                                }
+                                            }
+                                        }
+                                    },
+                                ) { Text(if (registered?.favorite == true) "서재 관리" else "서재 추가") }
+                                OutlinedButton(
+                                    enabled = !actionBusy && !opening,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { runAction(comic) { manga, _ -> navigator.push(MangaScreen(manga.id, fromSource = true)) } },
+                                ) { Text("작품 관리") }
+                            }
+                            OutlinedButton(onClick = {
+                                navigator.push(WebViewScreen(url = comic.detailUrl, initialTitle = comic.title))
+                            }) { Text("원본 상세 화면") }
+                        }
                     }
                 }
                 if (loading) item { CircularProgressIndicator() }
                 failure?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
+                message?.let { notice -> item { Text(notice, color = MaterialTheme.colorScheme.primary) } }
                 if (info != null && comic != null) {
                     item {
                         HorizontalDivider()
@@ -153,30 +241,34 @@ internal class AtoonDetailScreen(private val comicId: String) : Screen() {
                         ListItem(
                             headlineContent = { Text(if (opening) "여는 중" else "1화") },
                             supportingContent = { Text("${info.previews.size}페이지 (미리보기 기준)") },
-                            modifier = Modifier.fillMaxWidth().clickable(enabled = !opening, onClick = {
+                            trailingContent = {
+                                val queued = queue.firstOrNull { it.chapter.id == registeredChapter?.id }
+                                TextButton(
+                                    enabled = !actionBusy && !opening && !downloaded && queued == null,
+                                    onClick = {
+                                        runAction(comic) { manga, chapter ->
+                                            withContext(Dispatchers.IO) {
+                                                downloads.downloadChapters(manga, listOf(chapter))
+                                            }
+                                            message = "다운로드 요청을 등록했습니다."
+                                        }
+                                    },
+                                ) {
+                                    Text(when {
+                                        downloaded -> "저장 완료"
+                                        queued != null -> "대기/진행 중"
+                                        else -> "다운로드"
+                                    })
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().clickable(enabled = !opening && !actionBusy, onClick = {
                                 opening = true
                                 failure = null
                                 scope.launch {
                                     try {
-                                        val mangas = Injekt.get<MangaRepository>()
-                                        val chapters = Injekt.get<ChapterRepository>()
-                                        val manga = mangas.getMangaByUrlAndSourceId(comic.toonId, AtoonSource.ID)
-                                            ?: mangas.insertNetworkManga(listOf(Manga.create().copy(
-                                                source = AtoonSource.ID,
-                                                url = comic.toonId,
-                                                ogTitle = comic.title,
-                                                ogAuthor = comic.authors.joinToString(", "),
-                                                ogGenre = comic.tags,
-                                                ogThumbnailUrl = comic.coverUrl,
-                                            ))).single()
-                                        val chapter = chapters.getChapterByUrlAndMangaId(comic.toonId, manga.id)
-                                            ?: chapters.addAll(listOf(Chapter.create().copy(
-                                                mangaId = manga.id,
-                                                url = comic.toonId,
-                                                name = "1화",
-                                                chapterNumber = 1.0,
-                                                dateFetch = System.currentTimeMillis(),
-                                            ))).single()
+                                        val (manga, chapter) = ensureAtoonChapter(comic)
+                                        registered = manga
+                                        registeredChapter = chapter
                                         context.startActivity(ReaderActivity.newIntent(context, manga.id, chapter.id))
                                     } catch (e: CancellationException) {
                                         throw e
@@ -194,6 +286,29 @@ internal class AtoonDetailScreen(private val comicId: String) : Screen() {
             }
         }
     }
+}
+
+private suspend fun ensureAtoonChapter(comic: AtoonComic): Pair<Manga, Chapter> = withContext(Dispatchers.IO) {
+    val mangas = Injekt.get<MangaRepository>()
+    val chapters = Injekt.get<ChapterRepository>()
+    val manga = mangas.getMangaByUrlAndSourceId(comic.toonId, AtoonSource.ID)
+        ?: mangas.insertNetworkManga(listOf(Manga.create().copy(
+            source = AtoonSource.ID,
+            url = comic.toonId,
+            ogTitle = comic.title,
+            ogAuthor = comic.authors.joinToString(", "),
+            ogGenre = comic.tags,
+            ogThumbnailUrl = comic.coverUrl,
+        ))).single()
+    val chapter = chapters.getChapterByUrlAndMangaId(comic.toonId, manga.id)
+        ?: chapters.addAll(listOf(Chapter.create().copy(
+            mangaId = manga.id,
+            url = comic.toonId,
+            name = "1화",
+            chapterNumber = 1.0,
+            dateFetch = System.currentTimeMillis(),
+        ))).single()
+    manga to chapter
 }
 
 @Composable
