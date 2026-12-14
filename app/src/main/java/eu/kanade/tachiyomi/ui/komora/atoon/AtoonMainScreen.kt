@@ -22,7 +22,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -62,7 +61,6 @@ internal class AtoonMainScreen : Screen() {
         val state = rememberLazyListState()
         var rows by remember { mutableStateOf(emptyList<AtoonComic>()) }
         var cursor by remember { mutableStateOf<String?>(null) }
-        var query by remember { mutableStateOf("") }
         var busy by remember { mutableStateOf(false) }
         var error by remember { mutableStateOf<String?>(null) }
         var preview by remember { mutableStateOf<AtoonComic?>(null) }
@@ -90,18 +88,18 @@ internal class AtoonMainScreen : Screen() {
                 finally { opening = false }
             }
         }
-        val connected = AtoonRepository.provider != null
+        val connected = true
 
         fun fetch(reset: Boolean) {
             if (!connected || busy || (!reset && cursor == null)) return
             busy = true
             scope.launch {
                 try {
-                    val page = repo.main(AtoonQuery(query), if (reset) null else cursor)
+                    val page = repo.main(AtoonQuery(), if (reset) null else cursor)
                     rows = ((if (reset) emptyList() else rows) + page.comics).distinctBy { it.toonId }
-                    cursor = page.next
+                    cursor = page.next.takeUnless { !reset && it == cursor }
                 } catch (e: CancellationException) { throw e }
-                catch (e: Exception) { error = e.message ?: "목록 조회 실패" }
+                catch (e: Exception) { cursor = null; error = e.message ?: "목록 조회 실패" }
                 finally { busy = false }
             }
         }
@@ -155,16 +153,12 @@ internal class AtoonMainScreen : Screen() {
                         }
                     }
                 } else {
-                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(value = query, onValueChange = { query = it }, singleLine = true, modifier = Modifier.weight(1f), label = { Text("검색") })
-                        TextButton(onClick = { fetch(true) }) { Text("조회") }
-                    }
                     LazyColumn(state = state, modifier = Modifier.weight(1f)) {
                         items(rows, key = { it.toonId }) { comic ->
                             Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 AsyncImage(model = comic.coverUrl, contentDescription = "표지", modifier = Modifier.width(112.dp).height(168.dp)
-                                    .combinedClickable(onClick = { openComic(comic) }, onLongClick = { zoom = null; preview = comic }), contentScale = ContentScale.Fit)
-                                Column(Modifier.weight(1f).combinedClickable(onClick = { openComic(comic) })) {
+                                    .combinedClickable(onClick = { error = "상세 페이지 연동 준비 중" }), contentScale = ContentScale.Fit)
+                                Column(Modifier.weight(1f).combinedClickable(onClick = { error = "상세 페이지 연동 준비 중" })) {
                                     Text(comic.title, style = MaterialTheme.typography.titleMedium)
                                     Text(comic.authors.joinToString(", "))
                                     Text(listOf(comic.language, comic.category, comic.date).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
