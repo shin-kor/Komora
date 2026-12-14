@@ -1,6 +1,8 @@
 package eu.kanade.tachiyomi.ui.komora.atoon
 
 import android.app.Application
+import eu.kanade.tachiyomi.network.GET
+import okhttp3.Request
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.source.model.MangasPage
 import eu.kanade.tachiyomi.source.model.Page
@@ -26,7 +28,7 @@ internal object AtoonSource : HttpSource() {
     override suspend fun getSearchManga(page: Int, query: String, filters: FilterList): MangasPage = MangasPage(emptyList(), false)
 
     override suspend fun getMangaUpdate(manga: SManga, chapters: List<SChapter>, fetchDetails: Boolean, fetchChapters: Boolean): SMangaUpdate {
-        val comic = repository().comic(manga.url) ?: return SMangaUpdate(manga, chapters)
+        val comic = checkNotNull(repository().comic(manga.url)) { "Atoon 작품 정보 없음" }
         val updated = if (fetchDetails) comic.toManga() else manga
         val list = if (fetchChapters) listOf(SChapter.create().apply {
             url = comic.toonId
@@ -40,6 +42,9 @@ internal object AtoonSource : HttpSource() {
         val comic = checkNotNull(repository().comic(chapter.url)) { "Atoon 작품 정보 없음" }
         return repository().images(comic).mapIndexed { index, image -> Page(index, comic.detailUrl, image.url) }
     }
+
+    override fun imageRequest(page: Page): Request =
+        GET(checkNotNull(page.imageUrl), headers.newBuilder().set("Referer", page.url).build())
 
     override fun getMangaUrl(manga: SManga): String = baseUrl
     override fun getChapterUrl(chapter: SChapter): String = baseUrl
