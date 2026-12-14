@@ -4,12 +4,12 @@ import android.content.Context
 import java.net.URI
 
 internal object AtoonSettings {
-    const val DEFAULT_BASE_URL = "https://example.com"
+    const val DEFAULT_BASE_URL = "https://atoon.com"
 
     private fun preferences(context: Context) = context.getSharedPreferences("atoon-settings", Context.MODE_PRIVATE)
 
     fun baseUrl(context: Context): String =
-        preferences(context).getString("base_url", DEFAULT_BASE_URL) ?: DEFAULT_BASE_URL
+        preferences(context).getString("base_url", DEFAULT_BASE_URL)?.takeUnless { it == "https://example.com" } ?: DEFAULT_BASE_URL
 
     fun saveBaseUrl(context: Context, input: String): String {
         val value = input.trim().trimEnd('/')
