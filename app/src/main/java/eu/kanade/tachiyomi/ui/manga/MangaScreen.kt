@@ -61,6 +61,10 @@ import eu.kanade.tachiyomi.ui.komora.KomoraDelete
 import eu.kanade.tachiyomi.ui.komora.KomoraDeleteDialog
 import eu.kanade.tachiyomi.ui.komora.KomoraErrorDialog
 import eu.kanade.tachiyomi.ui.komora.KomoraManageScreen
+import eu.kanade.tachiyomi.ui.komora.atoon.AtoonSource
+import eu.kanade.tachiyomi.ui.komora.atoon.AtoonRepository
+import eu.kanade.tachiyomi.ui.komora.atoon.AtoonComic
+import eu.kanade.tachiyomi.ui.komora.atoon.AtoonPreviewDialog
 import eu.kanade.presentation.manga.components.ClearMangaDialog
 import eu.kanade.presentation.manga.components.DeleteChaptersDialog
 import eu.kanade.presentation.manga.components.MangaCoverDialog
@@ -295,6 +299,20 @@ class MangaScreen(
             (successState.source.isEhBasedSource() && isHentaiEnabled)
         // KMK <--
 
+        val atoonRepo = remember(context) { AtoonRepository.get(context) }
+        var atoonComic by remember(successState.manga.id) { mutableStateOf<AtoonComic?>(null) }
+        var showAtoonPreview by remember(successState.manga.id) { mutableStateOf(false) }
+        LaunchedEffect(successState.manga.id, successState.manga.source) {
+            if (successState.manga.source == AtoonSource.ID) {
+                atoonComic = atoonRepo.comic(successState.manga.url)
+                atoonComic?.let { atoonRepo.prefetchPreviews(it) }
+            }
+        }
+        if (showAtoonPreview) {
+            atoonComic?.let { comic ->
+                AtoonPreviewDialog(atoonRepo, comic) { showAtoonPreview = false }
+            }
+        }
         MangaScreen(
             state = successState,
             snackbarHostState = screenModel.snackbarHostState,
@@ -371,6 +389,7 @@ class MangaScreen(
             },
             // KMK <--
             onCoverClicked = screenModel::showCoverDialog,
+            onCoverLongClicked = if (atoonComic != null) ({ showAtoonPreview = true }) else null,
             onShareClicked = {
                 // KMK -->
                 if (successState.mergedData == null) {
