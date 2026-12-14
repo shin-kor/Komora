@@ -1,6 +1,12 @@
 package eu.kanade.tachiyomi.ui.komora.atoon
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.LruCache
+import tachiyomi.domain.manga.repository.MangaRepository
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -21,7 +27,43 @@ internal class AtoonRepository private constructor(private val context: Context)
     private val workDetails = object : LinkedHashMap<String, AtoonWorkDetail>(32, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, AtoonWorkDetail>?): Boolean = size > 32
     }
-    private val detailCacheLock = Mutex()
+    private val detailStripes = Array(64) { Mutex() }
+    private val imageStripes = Array(128) { Mutex() }
+    private val decodeLock = Mutex()
+    private val bitmaps = object : LruCache<String, Bitmap>(32 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
+    }
+    private val touched = mutableMapOf<String, Long>()
+
+    private fun stripe(key: String, locks: Array<Mutex>): Mutex =
+        locks[(key.hashCode() and Int.MAX_VALUE) % locks.size]
+
+    private fun imageKey(comic: AtoonComic, url: String, kind: String): String =
+        MessageDigest.getInstance("SHA-256").digest((comic.toonId + "|" + kind + "|" + url).toByteArray()).joinToString("") { "%02x".format(it) }
+
+    fun readyDetail(comic: AtoonComic): AtoonWorkDetail? = synchronized(workDetails) { workDetails[comic.detailUrl] }
+    fun readyBitmap(comic: AtoonComic, url: String): Bitmap? = bitmaps.get(imageKey(comic, url, "sample"))
+    fun releaseDecoded() = bitmaps.evictAll()
+
+    suspend fun decodePreview(comic: AtoonComic, url: String): Bitmap? = withContext(Dispatchers.IO) {
+        val key = imageKey(comic, url, "sample")
+        bitmaps.get(key)?.let { return@withContext it }
+        decodeLock.withLock {
+            bitmaps.get(key)?.let { return@withLock it }
+            val file = cachedImage(comic, url, "sample", emptySet())
+            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.path, options)
+            var sample = 1
+            while (options.outWidth / sample > 720 || options.outHeight / sample > 960) sample *= 2
+            val bitmap = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })
+            if (bitmap != null) bitmaps.put(key, bitmap)
+            bitmap
+        }
+    }
+
+    private suspend fun protectedWorks(): Set<String> =
+        Injekt.get<MangaRepository>().getFavorites().filter { it.source == AtoonSource.ID }.map { it.url }.toSet()
+
     private val directory = File(context.filesDir, "atoon-images")
     private val prefs = context.getSharedPreferences("atoon-cache", 0)
 
@@ -50,23 +92,19 @@ internal class AtoonRepository private constructor(private val context: Context)
     suspend fun comic(id: String): AtoonComic? = withContext(Dispatchers.IO) { db.comics(listOf(id)).firstOrNull() }
 
     suspend fun workDetail(comic: AtoonComic, refresh: Boolean = false): AtoonWorkDetail = withContext(Dispatchers.IO) {
-        detailCacheLock.withLock {
-            val key = comic.detailUrl
+        val key = comic.detailUrl
+        if (!refresh) readyDetail(comic)?.let { return@withContext it }
+        stripe(key, detailStripes).withLock {
             if (!refresh) {
-                workDetails[key]?.let {
-                    AtoonDiagnostics.add("Detail memory cache hit: ${comic.toonId}")
-                    return@withLock it
-                }
-            }
-            if (!refresh) {
+                readyDetail(comic)?.let { return@withLock it }
                 db.getWorkDetail(comic)?.let {
-                    workDetails[key] = it
+                    synchronized(workDetails) { workDetails[key] = it }
                     return@withLock it
                 }
             }
             AtoonDetailLoader.load(comic).also {
                 db.putWorkDetail(it)
-                workDetails[key] = it
+                synchronized(workDetails) { workDetails[key] = it }
             }
         }
     }
@@ -97,9 +135,9 @@ internal class AtoonRepository private constructor(private val context: Context)
         all.filter { it.index in selected }
     }
 
-    suspend fun previewSamples(detail: AtoonWorkDetail): List<AtoonImage> = withContext(Dispatchers.IO) {
+    fun previewSamples(detail: AtoonWorkDetail): List<AtoonImage> {
         val available = detail.previews.filter { it.index > 0 }.distinctBy { it.index }
-        available.shuffled(kotlin.random.Random(detail.comic.toonId.hashCode()))
+        return available.shuffled(kotlin.random.Random(detail.comic.toonId.hashCode()))
             .take(5).sortedBy { it.index }
     }
 
@@ -128,15 +166,21 @@ internal class AtoonRepository private constructor(private val context: Context)
 
     suspend fun cachedImage(comic: AtoonComic, url: String, kind: String, protectedIds: Set<String>): File = withContext(Dispatchers.IO) {
         require(kind in setOf("cover", "sample", "reader"))
-        val key = MessageDigest.getInstance("SHA-256").digest((comic.toonId + "|" + kind + "|" + url).toByteArray()).joinToString("") { "%02x".format(it) }
+        val key = imageKey(comic, url, kind)
         val target = File(directory, key)
         fun existing(): File? {
             if (!target.isFile || target.length() <= 0) return null
-            db.touch(key)
+            val now = System.currentTimeMillis()
+            if (now - (touched[key] ?: 0L) >= 60_000L) {
+                db.touch(key)
+                if (touched.size >= 4096) touched.clear()
+                touched[key] = now
+            }
             AtoonDiagnostics.add("Image cache hit: $kind; ${comic.toonId}; bytes: ${target.length()}")
             return target
         }
         imageLock.withLock { existing() }?.let { return@withContext it }
+        stripe(key, imageStripes).withLock {
         downloads.withPermit {
             imageLock.withLock { existing() }?.let { return@withPermit it }
             AtoonDiagnostics.add("Image cache miss: $kind; ${comic.toonId}")
@@ -152,11 +196,13 @@ internal class AtoonRepository private constructor(private val context: Context)
                     check(temp.renameTo(target)) { "이미지 캐시 저장 실패" }
                     db.putCache(AtoonDatabase.CacheRow(key, comic.toonId, kind, target.length()))
                 } finally { temp.delete() }
-                trim(protectedIds, key)
+                trim(protectedIds + protectedWorks(), key)
                 AtoonDiagnostics.add("Image cache stored: $kind; ${comic.toonId}; bytes: ${target.length()}")
                 target
             }
         }
+    }
+
     }
 
     private fun trim(protectedIds: Set<String>, keep: String? = null) {
@@ -170,15 +216,22 @@ internal class AtoonRepository private constructor(private val context: Context)
         }
     }
 
-    suspend fun stats(): List<AtoonDatabase.CacheRow> = withContext(Dispatchers.IO) { imageLock.withLock { db.cacheRows() } }
+    suspend fun stats(): List<AtoonDatabase.CacheRow> = withContext(Dispatchers.IO) { imageLock.withLock {
+        db.cacheRows().filter { row ->
+            val exists = File(directory, row.key).let { it.isFile && it.length() > 0 }
+            if (!exists) db.removeCache(row.key)
+            exists
+        }
+    } }
 
     suspend fun setLimit(bytes: Long, protectedIds: Set<String>) = withContext(Dispatchers.IO) {
-        imageLock.withLock { require(bytes > 0); prefs.edit().putLong("limit", bytes).apply(); trim(protectedIds) }
+        imageLock.withLock { require(bytes > 0); prefs.edit().putLong("limit", bytes).apply(); trim(protectedIds + protectedWorks()) }
     }
 
     suspend fun clear(kind: String, protectedIds: Set<String>) = withContext(Dispatchers.IO) {
+        val protected = protectedIds + protectedWorks()
         imageLock.withLock {
-            db.cacheRows().filter { it.kind == kind && (kind == "reader" || it.toonId !in protectedIds) }.forEach { row ->
+            db.cacheRows().filter { it.kind == kind && (kind == "reader" || it.toonId !in protected) }.forEach { row ->
                 val file = File(directory, row.key)
                 if (!file.exists() || file.delete()) db.removeCache(row.key)
             }
