@@ -140,6 +140,12 @@ class KomoraDownloadWorker(context: Context, params: WorkerParameters) : Corouti
                         } else {
                             KomoraLibrary.register(checkNotNull(existing), title.ifBlank { name })
                         }
+                        val completedTarget = target
+                        if (completedTarget != null) {
+                            try { DCtoonRecommendations.downloaded(applicationContext, completedTarget, canonical) }
+                            catch (e: CancellationException) { throw e }
+                            catch (_: Exception) { /* Reconciliation will remove it on next tab open. */ }
+                        }
                     } catch (e: CancellationException) { throw e }
                     catch (e: Exception) {
                         failures.put(JSONObject().put("index", current).put("url", url).put("name", name)

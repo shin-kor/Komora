@@ -105,6 +105,7 @@ internal class KomoraManageScreen(private val work: String) : Screen() {
         ) {
             item {
                 Text(work)
+                TextButton(enabled = !busy, onClick = { navigator.push(DCtoonRecommendationSettingsScreen()) }) { Text("검색 별칭 및 탐색 설정") }
                 Text(message)
                 Text("원본 게시글")
             }

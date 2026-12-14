@@ -49,6 +49,9 @@ import eu.kanade.tachiyomi.ui.manga.MangaScreen
 import eu.kanade.tachiyomi.ui.more.MoreTab
 import eu.kanade.tachiyomi.ui.setting.SettingsScreen
 import eu.kanade.tachiyomi.ui.updates.UpdatesTab
+import eu.kanade.tachiyomi.ui.komora.DCtoonRecommendationTab
+import eu.kanade.tachiyomi.ui.komora.DCtoonRecommendations
+import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -81,7 +84,7 @@ object HomeScreen : Screen() {
 
     private val TABS = listOf(
         LibraryTab,
-        UpdatesTab,
+        DCtoonRecommendationTab,
         HistoryTab,
         BrowseTab,
         MoreTab,
@@ -179,7 +182,7 @@ object HomeScreen : Screen() {
                     openTabEvent.receiveAsFlow().collectLatest {
                         tabNavigator.current = when (it) {
                             is Tab.Library -> LibraryTab
-                            Tab.Updates -> UpdatesTab
+                            Tab.Updates -> DCtoonRecommendationTab
                             Tab.History -> HistoryTab
                             is Tab.Browse -> {
                                 if (it.toExtensions) {
@@ -281,6 +284,14 @@ object HomeScreen : Screen() {
         BadgedBox(
             badge = {
                 when {
+                    tab is DCtoonRecommendationTab -> {
+                        val context = LocalContext.current.applicationContext
+                        val count by produceState(initialValue = 0) {
+                            try { DCtoonRecommendations.reconcile(context) } catch (_: Exception) { }
+                            DCtoonRecommendations.count.collectLatest { value = it }
+                        }
+                        if (count > 0) Badge { Text(count.toString()) }
+                    }
                     tab is UpdatesTab -> {
                         val count by produceState(initialValue = 0) {
                             val pref = Injekt.get<LibraryPreferences>()
