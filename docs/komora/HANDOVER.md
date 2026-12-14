@@ -85,3 +85,6 @@
 - Settings persist a user-editable HTTPS Base URL (default https://example.com), with validation and reset. Saving does not activate a provider, fetch remote content, or delete library data.
 - Remote provider remains unconnected. Future approved providers must namespace their work IDs by source identity before storing data.
 - Desktop integration is design-only: synchronize library metadata and logical chapter/merge structure, not files or device-specific paths. PC archives remain local and may open in Honeyview or another external viewer.
+
+## Atoon native reader bridge
+- Catalogue click now inserts/reuses a non-favorite native Manga record and opens MangaScreen; native refresh uses the existing one-chapter AtoonSource mapping. Reader image requests send the detail-page Referer. Missing comic metadata reports an error instead of silently succeeding. No real provider or HTML selectors were added: target URL and markup are not available. Provider-specific authentication, chapter mapping, image cache integration and live reader verification remain pending. Automated tests remain paused.
