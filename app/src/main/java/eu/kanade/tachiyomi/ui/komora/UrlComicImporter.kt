@@ -123,6 +123,8 @@ internal class UrlComicImporter(private val storage: StorageManager) {
         val safeTitle = title.map { if (it.isLetterOrDigit() || it == ' ' || it == '-' || it == '_') it else '_' }
             .joinToString("").trim().take(80).ifBlank { "Comic" }
         val name = "$safeTitle [$key]"
+        val root = storage.getLocalSourceDirectory() ?: error("Komora 저장소를 먼저 설정하세요.")
+        if (root.findFile(name)?.isDirectory != true) return null
         return name.takeIf {
             KomoraLibrary.origins(it).any { origin ->
                 runCatching { ComicExtractors.storedOriginIdentity(origin) == comic.sourceUrl }.getOrDefault(false)

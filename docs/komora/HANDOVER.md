@@ -30,3 +30,6 @@
 
 ## Common downloads iteration
 - Persistent request JSON + WorkManager foreground worker; serialized batch execution, 1–5 parallel image requests using shared OkHttp, bounded retries and chapter checkpoints. Queue accessible from existing Download Queue and import screen; stop/restart resumes at chapter boundary, not byte-level. Notifications update per chapter. Local work chapter add replaces recommendation button, locks target and title. Current-post image list collapsed; optional page previews, removed PHP URL text, title gallery suffix fixed. Custom sort and per-series preview remain separate work; live download and real upgrade not verified.
+
+## Build 32 hotfix and DCtoon catalogue
+- Fix nonexistent new work lookup: check directory before origins/chapter scanning. Missing folder is normal for new imports; existing target validation remains strict. Existing failed queue requests can be resumed. DCtoon source opens collected library works filtered by stored DC origin, with add, chapter-add, refresh and download management. Global foreground download error dialog offers retry/dismiss; import analysis errors also show dialog. No new site or sort work in this hotfix. Live import validation remains pending.

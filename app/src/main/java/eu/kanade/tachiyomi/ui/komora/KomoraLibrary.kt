@@ -34,9 +34,9 @@ internal object KomoraLibrary {
     }
 
     suspend fun origins(work: String): List<String> = withContext(Dispatchers.IO) {
-        val chapterUrls = KomoraStorage.chapters(work).mapNotNull { it.origin }
         val folder = Injekt.get<StorageManager>().getLocalSourceDirectory()?.findFile(work)
-            ?: return@withContext emptyList()
+            ?.takeIf { it.isDirectory } ?: return@withContext emptyList()
+        val chapterUrls = KomoraStorage.chapters(work).mapNotNull { it.origin }
         val legacy = folder.listFiles().orEmpty().filter {
             it.name.orEmpty().let { name -> name == ".komora-source.txt" || (name.startsWith(".komora-source-") && name.endsWith(".txt")) }
         }.mapNotNull { file ->

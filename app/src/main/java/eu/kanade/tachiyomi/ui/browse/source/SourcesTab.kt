@@ -26,7 +26,7 @@ import eu.kanade.tachiyomi.ui.browse.source.browse.BrowseSourceScreen
 import eu.kanade.tachiyomi.ui.browse.source.browse.BrowseSourceScreenModel.Listing
 import eu.kanade.tachiyomi.ui.browse.source.feed.SourceFeedScreen
 import eu.kanade.tachiyomi.ui.browse.source.globalsearch.GlobalSearchScreen
-import eu.kanade.tachiyomi.ui.komora.ComicImportScreen
+import eu.kanade.tachiyomi.ui.komora.DCtoonWorksScreen
 import eu.kanade.tachiyomi.ui.komora.DCtoonSource
 import exh.ui.smartsearch.SmartSearchScreen
 import kotlinx.collections.immutable.persistentListOf
@@ -88,7 +88,7 @@ fun Screen.sourcesTab(
                 onClickItem = { source, listing ->
                     // SY -->
                     val screen = when {
-                        source.id == DCtoonSource.ID -> ComicImportScreen()
+                        source.id == DCtoonSource.ID -> DCtoonWorksScreen()
                         // Search selected source for entries to merge or for the recommending entry
                         smartSearchConfig != null -> SmartSearchScreen(source.id, smartSearchConfig)
                         listing == Listing.Popular && screenModel.useNewSourceNavigation -> SourceFeedScreen(source.id)

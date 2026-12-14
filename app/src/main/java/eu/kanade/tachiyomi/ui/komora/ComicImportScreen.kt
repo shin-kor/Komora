@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
@@ -81,6 +82,14 @@ internal class ComicImportScreen(private val initialTarget: String? = null, priv
                     // The optional preview must not prevent importing.
                 }
             }
+        }
+        error?.let { message ->
+            AlertDialog(
+                onDismissRequest = { error = null },
+                title = { Text("가져오기 오류") },
+                text = { Text(message) },
+                confirmButton = { TextButton(onClick = { error = null }) { Text("확인") } },
+            )
         }
         BackHandler(busy) { job?.cancel() }
         Scaffold { padding ->
