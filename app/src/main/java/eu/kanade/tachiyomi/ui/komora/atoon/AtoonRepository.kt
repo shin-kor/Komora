@@ -75,6 +75,7 @@ internal class AtoonRepository private constructor(private val context: Context)
             val target = File(directory, key)
             if (target.isFile && target.length() > 0) {
                 db.touch(key)
+                AtoonDiagnostics.add("Image cache hit: $kind; ${comic.toonId}; bytes: ${target.length()}")
                 return@withLock target
             }
             val bytes = checkNotNull(provider) { "Atoon 사이트 연동 준비 중" }.image(url, comic.detailUrl)
@@ -86,6 +87,7 @@ internal class AtoonRepository private constructor(private val context: Context)
                 db.putCache(AtoonDatabase.CacheRow(key, comic.toonId, kind, target.length()))
             } finally { temp.delete() }
             trim(protectedIds, key)
+            AtoonDiagnostics.add("Image cache stored: $kind; ${comic.toonId}; bytes: ${target.length()}")
             target
         }
     }
