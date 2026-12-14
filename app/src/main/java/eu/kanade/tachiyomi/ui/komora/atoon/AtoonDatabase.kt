@@ -6,7 +6,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import org.json.JSONArray
 
-internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komora-atoon.db", null, 1) {
+internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komora-atoon.db", null, 2) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE comic (id TEXT PRIMARY KEY, url TEXT NOT NULL, title TEXT NOT NULL, cover TEXT, authors TEXT NOT NULL, tags TEXT NOT NULL, language TEXT NOT NULL, category TEXT NOT NULL, date TEXT NOT NULL)")
         db.execSQL("CREATE TABLE image (toon_id TEXT NOT NULL, idx INTEGER NOT NULL, url TEXT NOT NULL, PRIMARY KEY(toon_id, idx))")
@@ -14,9 +14,56 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
         db.execSQL("CREATE TABLE detail_complete (toon_id TEXT PRIMARY KEY)")
         db.execSQL("CREATE TABLE cache (key TEXT PRIMARY KEY, toon_id TEXT NOT NULL, kind TEXT NOT NULL, bytes INTEGER NOT NULL, accessed INTEGER NOT NULL)")
         db.execSQL("CREATE INDEX cache_access ON cache(accessed)")
+        createDetailTable(db)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = error("Unsupported Atoon schema upgrade")
+    private fun createDetailTable(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS work_detail (toon_id TEXT PRIMARY KEY, payload TEXT NOT NULL, updated INTEGER NOT NULL)")
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) createDetailTable(db)
+    }
+
+    fun getWorkDetail(comic: AtoonComic): AtoonWorkDetail? {
+        return readableDatabase.rawQuery("SELECT payload FROM work_detail WHERE toon_id=?", arrayOf(comic.toonId)).use { c ->
+            if (!c.moveToFirst()) return@use null
+            runCatching {
+                val obj = org.json.JSONObject(c.getString(0))
+                fun strings(name: String): List<String> = obj.getJSONArray(name).let { a -> (0 until a.length()).map { a.getString(it) } }
+                val previews = obj.getJSONArray("previews").let { a ->
+                    (0 until a.length()).map { i -> a.getJSONObject(i).let { AtoonImage(it.getInt("index"), it.getString("url")) } }
+                }
+                AtoonWorkDetail(comic.copy(
+                    title = obj.getString("title"),
+                    coverUrl = obj.optString("cover").takeIf { it.isNotBlank() },
+                    authors = strings("authors"),
+                    tags = strings("tags"),
+                    language = obj.getString("language"),
+                    category = obj.getString("category"),
+                    date = obj.getString("date"),
+                ), obj.getString("series"), obj.getString("group"), strings("characters"), previews)
+            }.getOrNull()
+        }
+    }
+
+    fun putWorkDetail(detail: AtoonWorkDetail) {
+        val c = detail.comic
+        val payload = org.json.JSONObject().apply {
+            put("title", c.title); put("cover", c.coverUrl.orEmpty())
+            put("authors", JSONArray(c.authors)); put("tags", JSONArray(c.tags))
+            put("language", c.language); put("category", c.category); put("date", c.date)
+            put("series", detail.series); put("group", detail.group); put("characters", JSONArray(detail.characters))
+            put("previews", JSONArray().apply {
+                detail.previews.forEach { image ->
+                    put(org.json.JSONObject().put("index", image.index).put("url", image.url))
+                }
+            })
+        }
+        writableDatabase.insertWithOnConflict("work_detail", null, ContentValues().apply {
+            put("toon_id", c.toonId); put("payload", payload.toString()); put("updated", System.currentTimeMillis())
+        }, SQLiteDatabase.CONFLICT_REPLACE)
+    }
 
     fun putComics(comics: List<AtoonComic>) {
         val db = writableDatabase
