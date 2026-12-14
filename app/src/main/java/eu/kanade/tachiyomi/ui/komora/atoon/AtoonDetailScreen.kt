@@ -1,6 +1,12 @@
 package eu.kanade.tachiyomi.ui.komora.atoon
 
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.material3.ListItem
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,7 +19,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -52,6 +57,7 @@ import java.io.File
 import tachiyomi.presentation.core.components.material.Scaffold
 
 internal class AtoonDetailScreen(private val comicId: String) : Screen() {
+    @OptIn(ExperimentalLayoutApi::class)
     @Composable
     override fun Content() {
         val context = LocalContext.current
@@ -98,7 +104,7 @@ internal class AtoonDetailScreen(private val comicId: String) : Screen() {
                         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                             CachedDetailImage(
                                 repo, comic, comic.coverUrl, "cover",
-                                Modifier.width(112.dp).height(168.dp).combinedClickable(
+                                Modifier.width(112.dp).height(168.dp).clip(RoundedCornerShape(4.dp)).combinedClickable(
                                     onClick = {},
                                     onLongClick = { previewComic = comic },
                                 ),
@@ -106,7 +112,7 @@ internal class AtoonDetailScreen(private val comicId: String) : Screen() {
                             )
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(comic.title, style = MaterialTheme.typography.titleLarge)
-                                Text(comic.authors.joinToString(", "))
+                                Text(comic.authors.joinToString(", "), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Text(listOf(comic.category, comic.language).filter { it.isNotBlank() }.joinToString(" · "))
                                 Text(comic.date, style = MaterialTheme.typography.bodySmall)
                                 if (!info?.series.isNullOrBlank()) Text("시리즈: ${info?.series}")
@@ -116,7 +122,20 @@ internal class AtoonDetailScreen(private val comicId: String) : Screen() {
                     }
                     item {
                         Text("태그", style = MaterialTheme.typography.titleMedium)
-                        Text(comic.tags.joinToString(" · ").ifBlank { "없음" })
+                        if (comic.tags.isEmpty()) {
+                            Text("없음", style = MaterialTheme.typography.bodyMedium)
+                        } else {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                comic.tags.forEach { tag ->
+                                    androidx.compose.material3.Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                    ) {
+                                        Text(tag, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium)
+                                    }
+                                }
+                            }
+                        }
                         if (!info?.characters.isNullOrEmpty()) Text("캐릭터: ${info?.characters?.joinToString(", ")}")
                     }
                     item {
@@ -131,10 +150,10 @@ internal class AtoonDetailScreen(private val comicId: String) : Screen() {
                     item {
                         HorizontalDivider()
                         Text("1개 회차", style = MaterialTheme.typography.titleMedium)
-                        Button(
-                            enabled = !opening,
-                            modifier = Modifier.fillMaxWidth(),
-                            onClick = {
+                        ListItem(
+                            headlineContent = { Text(if (opening) "여는 중" else "1화") },
+                            supportingContent = { Text("${info.previews.size}페이지 (미리보기 기준)") },
+                            modifier = Modifier.fillMaxWidth().clickable(enabled = !opening, onClick = {
                                 opening = true
                                 failure = null
                                 scope.launch {
@@ -168,9 +187,8 @@ internal class AtoonDetailScreen(private val comicId: String) : Screen() {
                                         opening = false
                                     }
                                 }
-                            },
-                        ) { Text(if (opening) "여는 중" else "1화") }
-                        Text("미리보기 기준 ${info.previews.size}페이지", style = MaterialTheme.typography.bodySmall)
+                            }),
+                        )
                     }
                 }
             }
@@ -199,6 +217,11 @@ private fun CachedDetailImage(
             }
         }
     }
+    if (kind == "cover") {
+        LaunchedEffect(comic.toonId, generation) {
+            repo.prefetchPreviews(comic)
+        }
+    }
     AsyncImage(model = file, contentDescription = if (kind == "cover") "표지" else "미리보기", modifier = modifier, contentScale = ContentScale.Fit)
 }
 
@@ -211,13 +234,16 @@ internal fun AtoonPreviewDialog(
     onDismiss: () -> Unit,
 ) {
     var detail by remember(comic.toonId, generation) { mutableStateOf<AtoonWorkDetail?>(null) }
+    var samples by remember(comic.toonId, generation) { mutableStateOf(emptyList<AtoonImage>()) }
     var error by remember(comic.toonId, generation) { mutableStateOf<String?>(null) }
     var retry by remember { mutableStateOf(0) }
     LaunchedEffect(comic.toonId, generation, retry) {
         error = null
         detail = null
         try {
-            detail = repo.workDetail(comic, refresh = retry > 0)
+            val loaded = repo.workDetail(comic, refresh = retry > 0)
+            samples = repo.previewSamples(loaded)
+            detail = loaded
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -238,7 +264,6 @@ internal fun AtoonPreviewDialog(
                 }
                 info == null -> CircularProgressIndicator()
                 else -> {
-                    val samples = info.previews.take(3)
                     LazyColumn(
                         modifier = Modifier.fillMaxWidth().height(420.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
