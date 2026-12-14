@@ -130,6 +130,7 @@ fun MangaInfoBox(
     isSourceIncognito: Boolean,
     // KMK <--
     onCoverClick: () -> Unit,
+    onCoverLongClick: (() -> Unit)? = null,
     doSearch: (query: String, global: Boolean) -> Unit,
     modifier: Modifier = Modifier,
     // KMK -->
@@ -195,6 +196,7 @@ fun MangaInfoBox(
                     isSourceIncognito = isSourceIncognito,
                     // KMK <--
                     onCoverClick = onCoverClick,
+                    onCoverLongClick = onCoverLongClick,
                     doSearch = doSearch,
                     // KMK -->
                     librarySearch = librarySearch,
@@ -215,6 +217,7 @@ fun MangaInfoBox(
                     isSourceIncognito = isSourceIncognito,
                     // KMK <--
                     onCoverClick = onCoverClick,
+                    onCoverLongClick = onCoverLongClick,
                     doSearch = doSearch,
                     // KMK -->
                     librarySearch = librarySearch,
@@ -442,6 +445,7 @@ fun ExpandableMangaDescription(
                         FlowRow(
                             modifier = Modifier.padding(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.extraSmall),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             tags.forEach {
                                 TagsChip(
@@ -493,6 +497,7 @@ private fun MangaAndSourceTitlesLarge(
     isSourceIncognito: Boolean,
     // KMK <--
     onCoverClick: () -> Unit,
+    onCoverLongClick: (() -> Unit)? = null,
     doSearch: (query: String, global: Boolean) -> Unit,
     // KMK -->
     librarySearch: (query: String) -> Unit,
@@ -518,6 +523,7 @@ private fun MangaAndSourceTitlesLarge(
                     .build(),
                 contentDescription = stringResource(MR.strings.manga_cover),
                 onClick = onCoverClick,
+                onLongClick = onCoverLongClick,
                 // KMK -->
                 onCoverLoaded = { mangaCover, result ->
                     val image = result.result.image
@@ -536,6 +542,7 @@ private fun MangaAndSourceTitlesLarge(
                     .build(),
                 contentDescription = stringResource(MR.strings.manga_cover),
                 onClick = onCoverClick,
+                onLongClick = onCoverLongClick,
                 // KMK -->
                 onCoverLoaded = { mangaCover, result ->
                     val image = result.result.image
@@ -576,6 +583,7 @@ private fun MangaAndSourceTitlesSmall(
     isSourceIncognito: Boolean,
     // KMK <--
     onCoverClick: () -> Unit,
+    onCoverLongClick: (() -> Unit)? = null,
     doSearch: (query: String, global: Boolean) -> Unit,
     // KMK -->
     librarySearch: (query: String) -> Unit,
@@ -607,6 +615,7 @@ private fun MangaAndSourceTitlesSmall(
                     .build(),
                 contentDescription = stringResource(MR.strings.manga_cover),
                 onClick = onCoverClick,
+                onLongClick = onCoverLongClick,
                 // KMK -->
                 onCoverLoaded = { mangaCover, result ->
                     val image = result.result.image
@@ -629,6 +638,7 @@ private fun MangaAndSourceTitlesSmall(
                     .build(),
                 contentDescription = stringResource(MR.strings.manga_cover),
                 onClick = onCoverClick,
+                onLongClick = onCoverLongClick,
                 // KMK -->
                 onCoverLoaded = { mangaCover, result ->
                     val image = result.result.image
