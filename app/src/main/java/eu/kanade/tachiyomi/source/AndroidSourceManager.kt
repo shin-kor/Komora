@@ -15,6 +15,7 @@ import eu.kanade.tachiyomi.source.online.all.NHentai
 import eu.kanade.tachiyomi.source.online.all.Pururin
 import eu.kanade.tachiyomi.source.online.english.EightMuses
 import eu.kanade.tachiyomi.ui.komora.DCtoonSource
+import eu.kanade.tachiyomi.ui.komora.atoon.AtoonSource
 import exh.log.xLogD
 import exh.source.BlacklistedSources
 import exh.source.DelegatedHttpSource
@@ -124,6 +125,7 @@ class AndroidSourceManager(
                         }
                     }
                     mutableMap[DCtoonSource.ID] = DCtoonSource
+                    mutableMap[AtoonSource.ID] = AtoonSource
                     sourcesMapFlow.value = mutableMap
                     _isInitialized.value = true
                 }

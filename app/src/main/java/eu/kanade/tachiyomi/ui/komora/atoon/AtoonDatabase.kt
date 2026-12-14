@@ -1,0 +1,97 @@
+package eu.kanade.tachiyomi.ui.komora.atoon
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import org.json.JSONArray
+
+internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komora-atoon.db", null, 1) {
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE comic (id TEXT PRIMARY KEY, url TEXT NOT NULL, title TEXT NOT NULL, cover TEXT, authors TEXT NOT NULL, tags TEXT NOT NULL, language TEXT NOT NULL, category TEXT NOT NULL, date TEXT NOT NULL)")
+        db.execSQL("CREATE TABLE image (toon_id TEXT NOT NULL, idx INTEGER NOT NULL, url TEXT NOT NULL, PRIMARY KEY(toon_id, idx))")
+        db.execSQL("CREATE TABLE sample (toon_id TEXT NOT NULL, idx INTEGER NOT NULL, PRIMARY KEY(toon_id, idx))")
+        db.execSQL("CREATE TABLE detail_complete (toon_id TEXT PRIMARY KEY)")
+        db.execSQL("CREATE TABLE cache (key TEXT PRIMARY KEY, toon_id TEXT NOT NULL, kind TEXT NOT NULL, bytes INTEGER NOT NULL, accessed INTEGER NOT NULL)")
+        db.execSQL("CREATE INDEX cache_access ON cache(accessed)")
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = error("Unsupported Atoon schema upgrade")
+
+    fun putComics(comics: List<AtoonComic>) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            comics.forEach { c ->
+                require(c.toonId.isNotBlank() && c.title.isNotBlank())
+                db.insertWithOnConflict("comic", null, ContentValues().apply {
+                    put("id", c.toonId); put("url", c.detailUrl); put("title", c.title); put("cover", c.coverUrl)
+                    put("authors", JSONArray(c.authors).toString()); put("tags", JSONArray(c.tags).toString())
+                    put("language", c.language); put("category", c.category); put("date", c.date)
+                }, SQLiteDatabase.CONFLICT_REPLACE)
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+
+    fun comics(ids: List<String>): List<AtoonComic> {
+        val found = mutableMapOf<String, AtoonComic>()
+        ids.distinct().chunked(500).forEach { chunk ->
+            readableDatabase.query("comic", null, "id IN (" + chunk.joinToString(",") { "?" } + ")", chunk.toTypedArray(), null, null, null).use { cursor ->
+                while (cursor.moveToNext()) {
+                    fun str(name: String) = cursor.getString(cursor.getColumnIndexOrThrow(name))
+                    fun list(name: String): List<String> = JSONArray(str(name)).let { a -> (0 until a.length()).map { a.getString(it) } }
+                    val c = AtoonComic(str("id"), str("url"), str("title"), str("cover"), list("authors"), list("tags"), str("language"), str("category"), str("date"))
+                    found[c.toonId] = c
+                }
+            }
+        }
+        return ids.mapNotNull { found[it] }
+    }
+
+    fun images(id: String): List<AtoonImage>? {
+        val complete = readableDatabase.rawQuery("SELECT 1 FROM detail_complete WHERE toon_id=?", arrayOf(id)).use { it.moveToFirst() }
+        if (!complete) return null
+        return readableDatabase.rawQuery("SELECT idx,url FROM image WHERE toon_id=? ORDER BY idx", arrayOf(id)).use { c ->
+            buildList { while (c.moveToNext()) add(AtoonImage(c.getInt(0), c.getString(1))) }
+        }
+    }
+
+    fun putImages(id: String, images: List<AtoonImage>) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete("image", "toon_id=?", arrayOf(id))
+            images.forEach { image ->
+                db.insertOrThrow("image", null, ContentValues().apply { put("toon_id", id); put("idx", image.index); put("url", image.url) })
+            }
+            db.insertWithOnConflict("detail_complete", null, ContentValues().apply { put("toon_id", id) }, SQLiteDatabase.CONFLICT_REPLACE)
+            val selected = sampleIndices(id)
+            if (selected.isEmpty()) {
+                images.shuffled().take(3).forEach { image ->
+                    db.insertOrThrow("sample", null, ContentValues().apply { put("toon_id", id); put("idx", image.index) })
+                }
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+
+    fun sampleIndices(id: String): List<Int> =
+        readableDatabase.rawQuery("SELECT idx FROM sample WHERE toon_id=? ORDER BY idx", arrayOf(id)).use { c ->
+            buildList { while (c.moveToNext()) add(c.getInt(0)) }
+        }
+
+    data class CacheRow(val key: String, val toonId: String, val kind: String, val bytes: Long)
+    fun cacheRows(): List<CacheRow> = readableDatabase.rawQuery("SELECT key,toon_id,kind,bytes FROM cache ORDER BY accessed ASC", null).use { c ->
+        buildList { while (c.moveToNext()) add(CacheRow(c.getString(0), c.getString(1), c.getString(2), c.getLong(3))) }
+    }
+    fun touch(key: String) {
+        writableDatabase.update("cache", ContentValues().apply { put("accessed", System.currentTimeMillis()) }, "key=?", arrayOf(key))
+    }
+    fun putCache(row: CacheRow) {
+        writableDatabase.insertWithOnConflict("cache", null, ContentValues().apply {
+            put("key", row.key); put("toon_id", row.toonId); put("kind", row.kind); put("bytes", row.bytes); put("accessed", System.currentTimeMillis())
+        }, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+    fun removeCache(key: String) { writableDatabase.delete("cache", "key=?", arrayOf(key)) }
+}

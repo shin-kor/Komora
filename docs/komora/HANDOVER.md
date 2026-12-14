@@ -75,3 +75,6 @@
 
 ## Catalogue performance
 - Shared lazy process cache from the existing library DB flow; persist per-work DCtoon membership keyed by folder/chapter count/fetch time. Display saved recommendations first; DB titles/covers updated asynchronously. No eager full filesystem scan from Home badge; no redundant JSON writes. Explicit recommendation scans/manual checks retain authoritative origin lookup. Both main screen scroll states retained in process. First index creation may populate gradually; actual performance not device measured. External storage edits without DB changes may need explicit scan or cache refresh.
+
+## Atoon foundation (provider not installed)
+- Native Atoon entry, isolated SQLite metadata/detail/sample/cache tables, provider contract for main/detail/image requests, cursor pagination and fixed random sample indices, 2 GiB file cache LRU primitives, large-cover list and long-press preview UI scaffold, cache statistics/settings, HttpSource page/chapter mapping skeleton. No real host/HTML or mock content shipped. Online reader image headers/cache integration, favorites/download actions, automatic visible sample fetch, query-string filters, merge/split and protection binding are not finished. Existing DCtoon matching untouched. Atoon displays a preparation screen until a real provider is implemented.

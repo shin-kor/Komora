@@ -1,0 +1,113 @@
+package eu.kanade.tachiyomi.ui.komora.atoon
+
+import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.security.MessageDigest
+
+internal class AtoonRepository private constructor(private val context: Context) {
+    private val db = AtoonDatabase(context)
+    private val detailLock = Mutex()
+    private val imageLock = Mutex()
+    private val directory = File(context.filesDir, "atoon-images")
+    private val prefs = context.getSharedPreferences("atoon-cache", 0)
+
+    companion object {
+        @Volatile private var instance: AtoonRepository? = null
+        @Volatile var provider: AtoonProvider? = null
+            private set
+
+        fun installProvider(value: AtoonProvider) { provider = value }
+        fun get(context: Context): AtoonRepository = instance ?: synchronized(this) {
+            instance ?: AtoonRepository(context.applicationContext).also { instance = it }
+        }
+    }
+
+    suspend fun main(query: AtoonQuery, cursor: String?): AtoonMainPage = withContext(Dispatchers.IO) {
+        val page = checkNotNull(provider) { "Atoon 사이트 연동 준비 중" }.main(query, cursor)
+        db.putComics(page.comics)
+        page.copy(comics = db.comics(page.comics.map { it.toonId }))
+    }
+
+    suspend fun comic(id: String): AtoonComic? = withContext(Dispatchers.IO) { db.comics(listOf(id)).firstOrNull() }
+
+    suspend fun images(comic: AtoonComic): List<AtoonImage> = withContext(Dispatchers.IO) {
+        detailLock.withLock {
+            db.images(comic.toonId)?.let { return@withLock it }
+            val adapter = checkNotNull(provider) { "Atoon 사이트 연동 준비 중" }
+            val pages = mutableListOf<AtoonImage>()
+            val visited = mutableSetOf<String?>()
+            var next: String? = null
+            do {
+                check(visited.add(next) && visited.size <= 500) { "상세 페이지 반복 또는 제한 초과" }
+                val result = adapter.detail(comic, next)
+                pages += result.images
+                next = result.next
+            } while (next != null)
+            val ordered = pages.distinctBy { it.index }.sortedBy { it.index }
+            check(ordered.isNotEmpty()) { "이미지가 없습니다." }
+            db.putImages(comic.toonId, ordered)
+            ordered
+        }
+    }
+
+    suspend fun samples(comic: AtoonComic): List<AtoonImage> = withContext(Dispatchers.IO) {
+        val all = images(comic)
+        val selected = db.sampleIndices(comic.toonId).toSet()
+        all.filter { it.index in selected }
+    }
+
+    fun limitBytes(): Long = prefs.getLong("limit", 2L * 1024 * 1024 * 1024)
+
+    suspend fun cachedImage(comic: AtoonComic, url: String, kind: String, protectedIds: Set<String>): File = withContext(Dispatchers.IO) {
+        imageLock.withLock {
+            require(kind in setOf("cover", "sample", "reader"))
+            val key = MessageDigest.getInstance("SHA-256").digest((comic.toonId + "|" + kind + "|" + url).toByteArray()).joinToString("") { "%02x".format(it) }
+            directory.mkdirs()
+            val target = File(directory, key)
+            if (target.isFile && target.length() > 0) {
+                db.touch(key)
+                return@withLock target
+            }
+            val bytes = checkNotNull(provider) { "Atoon 사이트 연동 준비 중" }.image(url, comic.detailUrl)
+            require(bytes.isNotEmpty())
+            val temp = File(directory, key + ".tmp")
+            try {
+                temp.writeBytes(bytes)
+                check(temp.renameTo(target)) { "이미지 캐시 저장 실패" }
+                db.putCache(AtoonDatabase.CacheRow(key, comic.toonId, kind, target.length()))
+            } finally { temp.delete() }
+            trim(protectedIds, key)
+            target
+        }
+    }
+
+    private fun trim(protectedIds: Set<String>, keep: String? = null) {
+        val rows = db.cacheRows()
+        var size = rows.sumOf { it.bytes }
+        for (row in rows) {
+            if (size <= limitBytes()) break
+            if (row.key == keep || (row.kind != "reader" && row.toonId in protectedIds)) continue
+            val file = File(directory, row.key)
+            if (!file.exists() || file.delete()) { db.removeCache(row.key); size -= row.bytes }
+        }
+    }
+
+    suspend fun stats(): List<AtoonDatabase.CacheRow> = withContext(Dispatchers.IO) { imageLock.withLock { db.cacheRows() } }
+
+    suspend fun setLimit(bytes: Long, protectedIds: Set<String>) = withContext(Dispatchers.IO) {
+        imageLock.withLock { require(bytes > 0); prefs.edit().putLong("limit", bytes).apply(); trim(protectedIds) }
+    }
+
+    suspend fun clear(kind: String, protectedIds: Set<String>) = withContext(Dispatchers.IO) {
+        imageLock.withLock {
+            db.cacheRows().filter { it.kind == kind && (kind == "reader" || it.toonId !in protectedIds) }.forEach { row ->
+                val file = File(directory, row.key)
+                if (!file.exists() || file.delete()) db.removeCache(row.key)
+            }
+        }
+    }
+}
