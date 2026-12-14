@@ -88,3 +88,6 @@
 
 ## Atoon native reader bridge
 - Catalogue click now inserts/reuses a non-favorite native Manga record and opens MangaScreen; native refresh uses the existing one-chapter AtoonSource mapping. Reader image requests send the detail-page Referer. Missing comic metadata reports an error instead of silently succeeding. No real provider or HTML selectors were added: target URL and markup are not available. Provider-specific authentication, chapter mapping, image cache integration and live reader verification remain pending. Automated tests remain paused.
+
+## Atoon catalogue first iteration
+- User-provided Korean list page 2 contains 25 cards (19 fairytale, 2 picturebook, 4 illustrated). Native catalogue provider reads title, first cover, artist links, tags, language, type, posted date, namespaced ID and detail URL; follows numbered next-page links. Default HTTPS base URL updated to atoon.com, with old placeholder migrated. Existing custom URL retained. No script execution. Search, sort, series persistence, samples, detail/reader and image cache integration are deferred; catalogue click displays preparation message. No live network validation or automated tests performed. Refresh resets pagination after an error.
