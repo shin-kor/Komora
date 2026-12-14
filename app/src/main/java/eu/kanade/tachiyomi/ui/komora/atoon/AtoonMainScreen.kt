@@ -46,6 +46,7 @@ import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.ui.webview.WebViewScreen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.io.File
 import tachiyomi.presentation.core.components.material.Scaffold
 
@@ -72,6 +73,7 @@ internal class AtoonMainScreen : Screen() {
         val repo = remember { AtoonRepository.get(context) }
         val scope = rememberCoroutineScope()
         val state = rememberLazyListState(if (runtime.rows.isEmpty()) 0 else savedIndex, if (runtime.rows.isEmpty()) 0 else savedOffset)
+        var previewComic by remember { mutableStateOf<AtoonComic?>(null) }
         var busy by remember { mutableStateOf(false) }
         var error by remember { mutableStateOf<String?>(null) }
         fun fetch(reset: Boolean) {
@@ -116,12 +118,16 @@ internal class AtoonMainScreen : Screen() {
                 confirmButton = { TextButton(onClick = { error = null }) { Text("확인") } })
         }
 
+        previewComic?.let { comic ->
+            AtoonPreviewDialog(repo, comic, runtime.coverGeneration) { previewComic = null }
+        }
         Scaffold(topBar = {
             AppBar(title = "Atoon", navigateUp = { navigator.pop() }, actions = {
                 IconButton(enabled = !busy, onClick = { fetch(true) }) { Icon(Icons.Outlined.Refresh, "새로고침") }
                 TextButton(onClick = {
-                    AtoonDiagnostics.add("WebView open: ${AtoonSettings.baseUrl(context)}")
-                    navigator.push(WebViewScreen(url = AtoonSettings.baseUrl(context), initialTitle = "Atoon"))
+                    val url = checkNotNull(AtoonSettings.baseUrl(context).toHttpUrl().resolve("/index-korean.html")).toString()
+                    AtoonDiagnostics.add("WebView open: $url")
+                    navigator.push(WebViewScreen(url = url, initialTitle = "Atoon"))
                 }) { Text("WebView") }
                 TextButton(onClick = { navigator.push(AtoonLogScreen()) }) { Text("로그") }
                 IconButton(onClick = { navigator.push(AtoonSettingsScreen()) }) { Icon(Icons.Outlined.Settings, "설정") }
@@ -150,7 +156,14 @@ internal class AtoonMainScreen : Screen() {
                                     model = cover,
                                     contentDescription = "표지",
                                     modifier = Modifier.width(112.dp).height(168.dp)
-                                        .combinedClickable(onClick = { savedIndex = state.firstVisibleItemIndex; savedOffset = state.firstVisibleItemScrollOffset; navigator.push(AtoonDetailScreen(comic.toonId)) }),
+                                        .combinedClickable(
+                                            onClick = {
+                                                savedIndex = state.firstVisibleItemIndex
+                                                savedOffset = state.firstVisibleItemScrollOffset
+                                                navigator.push(AtoonDetailScreen(comic.toonId))
+                                            },
+                                            onLongClick = { previewComic = comic },
+                                        ),
                                     contentScale = ContentScale.Fit,
                                     onSuccess = { AtoonDiagnostics.add("Cover displayed: ${comic.toonId}") },
                                     onError = { state ->
