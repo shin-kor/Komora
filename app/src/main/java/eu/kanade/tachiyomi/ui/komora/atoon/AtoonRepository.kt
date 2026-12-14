@@ -28,10 +28,13 @@ internal class AtoonRepository private constructor(private val context: Context)
 
     suspend fun main(query: AtoonQuery, cursor: String?): AtoonMainPage = withContext(Dispatchers.IO) {
         val configured = AtoonSettings.baseUrl(context)
+        AtoonDiagnostics.add("Configured base URL: $configured")
         if (provider?.baseUrl != configured) installProvider(AtoonCatalogueProvider(configured))
         val page = checkNotNull(provider) { "Atoon 사이트 연동 준비 중" }.main(query, cursor)
         db.putComics(page.comics)
-        page.copy(comics = db.comics(page.comics.map { it.toonId }))
+        val stored = db.comics(page.comics.map { it.toonId })
+        AtoonDiagnostics.add("Database returned: ${stored.size}")
+        page.copy(comics = stored)
     }
 
     suspend fun comic(id: String): AtoonComic? = withContext(Dispatchers.IO) { db.comics(listOf(id)).firstOrNull() }
