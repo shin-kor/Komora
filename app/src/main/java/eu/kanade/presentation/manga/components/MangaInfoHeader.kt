@@ -131,6 +131,7 @@ fun MangaInfoBox(
     // KMK <--
     onCoverClick: () -> Unit,
     onCoverLongClick: (() -> Unit)? = null,
+    onAuthorClick: ((String) -> Unit)? = null,
     doSearch: (query: String, global: Boolean) -> Unit,
     modifier: Modifier = Modifier,
     // KMK -->
@@ -197,6 +198,7 @@ fun MangaInfoBox(
                     // KMK <--
                     onCoverClick = onCoverClick,
                     onCoverLongClick = onCoverLongClick,
+                    onAuthorClick = onAuthorClick,
                     doSearch = doSearch,
                     // KMK -->
                     librarySearch = librarySearch,
@@ -218,6 +220,7 @@ fun MangaInfoBox(
                     // KMK <--
                     onCoverClick = onCoverClick,
                     onCoverLongClick = onCoverLongClick,
+                    onAuthorClick = onAuthorClick,
                     doSearch = doSearch,
                     // KMK -->
                     librarySearch = librarySearch,
@@ -357,6 +360,7 @@ fun ExpandableMangaDescription(
     defaultExpandState: Boolean,
     description: String?,
     tagsProvider: () -> List<String>?,
+    directTagSearch: Boolean = false,
     notes: String,
     onTagSearch: (String) -> Unit,
     onCopyTagToClipboard: (tag: String) -> Unit,
@@ -433,8 +437,10 @@ fun ExpandableMangaDescription(
                         NamespaceTags(
                             tags = searchMetadataChips,
                             onClick = {
-                                tagSelected = it
-                                showMenu = true
+                                if (directTagSearch) onTagSearch(it) else {
+                                    tagSelected = it
+                                    showMenu = true
+                                }
                             },
                             // KMK -->
                             pureDarkMode = pureDarkMode,
@@ -452,8 +458,10 @@ fun ExpandableMangaDescription(
                                     modifier = DefaultTagChipModifier,
                                     text = it,
                                     onClick = {
-                                        tagSelected = it
-                                        showMenu = true
+                                        if (directTagSearch) onTagSearch(it) else {
+                                            tagSelected = it
+                                            showMenu = true
+                                        }
                                     },
                                     // KMK -->
                                     pureDarkMode = pureDarkMode,
@@ -472,8 +480,10 @@ fun ExpandableMangaDescription(
                                 modifier = DefaultTagChipModifier,
                                 text = it,
                                 onClick = {
-                                    tagSelected = it
-                                    showMenu = true
+                                    if (directTagSearch) onTagSearch(it) else {
+                                        tagSelected = it
+                                        showMenu = true
+                                    }
                                 },
                                 // KMK -->
                                 pureDarkMode = pureDarkMode,
@@ -498,6 +508,7 @@ private fun MangaAndSourceTitlesLarge(
     // KMK <--
     onCoverClick: () -> Unit,
     onCoverLongClick: (() -> Unit)? = null,
+    onAuthorClick: ((String) -> Unit)? = null,
     doSearch: (query: String, global: Boolean) -> Unit,
     // KMK -->
     librarySearch: (query: String) -> Unit,
@@ -554,6 +565,7 @@ private fun MangaAndSourceTitlesLarge(
         }
         Spacer(modifier = Modifier.height(16.dp))
         MangaContentInfo(
+            onAuthorClick = onAuthorClick,
             title = manga.title,
             author = manga.author,
             artist = manga.artist,
@@ -584,6 +596,7 @@ private fun MangaAndSourceTitlesSmall(
     // KMK <--
     onCoverClick: () -> Unit,
     onCoverLongClick: (() -> Unit)? = null,
+    onAuthorClick: ((String) -> Unit)? = null,
     doSearch: (query: String, global: Boolean) -> Unit,
     // KMK -->
     librarySearch: (query: String) -> Unit,
@@ -652,7 +665,8 @@ private fun MangaAndSourceTitlesSmall(
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             MangaContentInfo(
-                title = manga.title,
+                onAuthorClick = onAuthorClick,
+            title = manga.title,
                 author = manga.author,
                 artist = manga.artist,
                 status = manga.status,
@@ -674,6 +688,7 @@ private fun MangaAndSourceTitlesSmall(
 @Suppress("UnusedReceiverParameter")
 @Composable
 private fun ColumnScope.MangaContentInfo(
+    onAuthorClick: ((String) -> Unit)? = null,
     title: String,
     author: String?,
     artist: String?,
@@ -767,7 +782,7 @@ private fun ColumnScope.MangaContentInfo(
                             // KMK <--
                         }
                     },
-                    onClick = { if (!author.isNullOrBlank()) doSearch(author, true) },
+                    onClick = { if (!author.isNullOrBlank()) { if (onAuthorClick != null) onAuthorClick(author) else doSearch(author, true) } },
                 ),
             textAlign = textAlign,
         )
@@ -795,7 +810,7 @@ private fun ColumnScope.MangaContentInfo(
                             showMenu = true
                             // KMK <--
                         },
-                        onClick = { doSearch(artist, true) },
+                        onClick = { if (onAuthorClick != null) onAuthorClick(artist) else doSearch(artist, true) },
                     ),
                 textAlign = textAlign,
             )
