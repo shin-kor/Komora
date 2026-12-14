@@ -45,3 +45,6 @@
 
 ## Chapter drag feedback and local chapter deletion
 - Approved: delete selected local chapter files and DB records after explicit confirmation, hide local download check icons, preserve the work even with zero chapters. Separate catalogue identity from chapter duplicate markers. DCtoon static paging explicitly reports end-of-pagination. Inline drag starts on handle long-press with haptic, lifted row, preview order and animated neighbours; DB order committed on release. Error snackbar for deletion failure; real-device validation required. Atoon deferred.
+
+## CI testing temporarily paused
+- User decision (2026-12-14): pause automated unit tests and emulator smoke tests to reduce CI time; preserve existing test sources/scripts for later resumption. Keep compile, formatting, APK application ID/label validation, fixed signing verification, and ARM64 APK release. Publishing now depends on successful build only. Do not report automated tests as passed for builds under this policy. Resume tests only when requested. Real-device functionality remains unverified unless separately tested.
