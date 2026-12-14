@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.ui.komora.atoon
 
+import android.graphics.BitmapFactory
 import eu.kanade.tachiyomi.network.NetworkHelper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
@@ -54,8 +55,27 @@ internal class AtoonCatalogueProvider(override val baseUrl: String) : AtoonProvi
     override suspend fun detail(comic: AtoonComic, cursor: String?): AtoonDetailPage =
         error("상세 페이지 연동 준비 중")
 
-    override suspend fun image(url: String, referer: String): ByteArray =
-        error("이미지 캐시 연동 준비 중")
+    override suspend fun image(url: String, referer: String): ByteArray {
+        val target = checkNotNull(url.toHttpUrlOrNull()) { "Invalid image URL" }
+        require(target.isHttps) { "HTTPS image URL required" }
+        AtoonDiagnostics.add("Image GET: $target (OkHttp)")
+        val request = Request.Builder().url(target).build()
+        return client.newCall(request).execute().use { response ->
+            AtoonDiagnostics.add("Image HTTP ${response.code}; final URL: ${response.request.url}; content-type: ${response.header("Content-Type")}")
+            check(response.isSuccessful) { "Image HTTP ${response.code}" }
+            val body = checkNotNull(response.body)
+            val maxBytes = 16L * 1024 * 1024
+            check(body.contentLength() <= maxBytes) { "Image exceeds 16 MiB" }
+            val source = body.source()
+            check(!source.request(maxBytes + 1)) { "Image exceeds 16 MiB" }
+            val bytes = source.readByteArray()
+            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+            AtoonDiagnostics.add("Image bytes: ${bytes.size}; dimensions: ${options.outWidth}x${options.outHeight}; format: ${options.outMimeType}")
+            check(options.outWidth > 0 && options.outHeight > 0) { "Image format or data invalid" }
+            bytes
+        }
+    }
 
     internal fun parse(html: String, pageUrl: String): AtoonMainPage {
         val doc = Jsoup.parse(html, pageUrl)
