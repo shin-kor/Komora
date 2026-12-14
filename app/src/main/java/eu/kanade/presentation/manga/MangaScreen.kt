@@ -19,6 +19,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -199,7 +202,7 @@ fun MangaScreen(
     onClickSourceSettingsClicked: (() -> Unit)?,
     onClearManga: () -> Unit,
     onKomoraDelete: (() -> Unit)?,
-    onKomoraOrder: (() -> Unit)?,
+    onKomoraMove: ((Long, Int) -> Unit)?,
     onOpenMangaFolder: (() -> Unit)?,
     onRelatedMangasScreenClick: () -> Unit,
     onRelatedMangaClick: (Manga) -> Unit,
@@ -270,7 +273,7 @@ fun MangaScreen(
             onClickSourceSettingsClicked = onClickSourceSettingsClicked,
             onClearManga = onClearManga,
             onKomoraDelete = onKomoraDelete,
-            onKomoraOrder = onKomoraOrder,
+            onKomoraMove = onKomoraMove,
             onOpenMangaFolder = onOpenMangaFolder,
             onRelatedMangasScreenClick = onRelatedMangasScreenClick,
             onRelatedMangaClick = onRelatedMangaClick,
@@ -334,7 +337,7 @@ fun MangaScreen(
             onClickSourceSettingsClicked = onClickSourceSettingsClicked,
             onClearManga = onClearManga,
             onKomoraDelete = onKomoraDelete,
-            onKomoraOrder = onKomoraOrder,
+            onKomoraMove = onKomoraMove,
             onOpenMangaFolder = onOpenMangaFolder,
             onRelatedMangasScreenClick = onRelatedMangasScreenClick,
             onRelatedMangaClick = onRelatedMangaClick,
@@ -415,7 +418,7 @@ private fun MangaScreenSmallImpl(
     onClickSourceSettingsClicked: (() -> Unit)?,
     onClearManga: () -> Unit,
     onKomoraDelete: (() -> Unit)?,
-    onKomoraOrder: (() -> Unit)?,
+    onKomoraMove: ((Long, Int) -> Unit)?,
     onOpenMangaFolder: (() -> Unit)?,
     onRelatedMangasScreenClick: () -> Unit,
     onRelatedMangaClick: (Manga) -> Unit,
@@ -497,7 +500,6 @@ private fun MangaScreenSmallImpl(
                 onClickSourceSettings = onClickSourceSettingsClicked,
                 onClearManga = onClearManga,
             onKomoraDelete = onKomoraDelete,
-            onKomoraOrder = onKomoraOrder,
                 onOpenMangaFolder = onOpenMangaFolder,
                 onClickRelatedMangas = onRelatedMangasScreenClick.takeIf {
                     !expandRelatedMangas &&
@@ -799,6 +801,8 @@ private fun MangaScreenSmallImpl(
                         mergedData = state.mergedData,
                         chapters = listItem,
                         isAnyChapterSelected = chapters.fastAny { it.selected },
+                        chapterListState = chapterListState,
+                        onKomoraMove = onKomoraMove,
                         chapterSwipeStartAction = chapterSwipeStartAction,
                         chapterSwipeEndAction = chapterSwipeEndAction,
                         // SY -->
@@ -880,7 +884,7 @@ private fun MangaScreenLargeImpl(
     onClickSourceSettingsClicked: (() -> Unit)?,
     onClearManga: () -> Unit,
     onKomoraDelete: (() -> Unit)?,
-    onKomoraOrder: (() -> Unit)?,
+    onKomoraMove: ((Long, Int) -> Unit)?,
     onOpenMangaFolder: (() -> Unit)?,
     onRelatedMangasScreenClick: () -> Unit,
     onRelatedMangaClick: (Manga) -> Unit,
@@ -954,7 +958,6 @@ private fun MangaScreenLargeImpl(
                 onClickSourceSettings = onClickSourceSettingsClicked,
                 onClearManga = onClearManga,
             onKomoraDelete = onKomoraDelete,
-            onKomoraOrder = onKomoraOrder,
                 onOpenMangaFolder = onOpenMangaFolder,
                 onClickRelatedMangas = onRelatedMangasScreenClick.takeIf {
                     !expandRelatedMangas &&
@@ -1239,6 +1242,8 @@ private fun MangaScreenLargeImpl(
                                 mergedData = state.mergedData,
                                 chapters = listItem,
                                 isAnyChapterSelected = chapters.fastAny { it.selected },
+                        chapterListState = chapterListState,
+                        onKomoraMove = onKomoraMove,
                                 chapterSwipeStartAction = chapterSwipeStartAction,
                                 chapterSwipeEndAction = chapterSwipeEndAction,
                                 // SY -->
@@ -1304,6 +1309,8 @@ private fun LazyListScope.sharedChapterItems(
     mergedData: MergedMangaData?,
     chapters: List<ChapterList>,
     isAnyChapterSelected: Boolean,
+    chapterListState: LazyListState,
+    onKomoraMove: ((Long, Int) -> Unit)?,
     chapterSwipeStartAction: LibraryPreferences.ChapterSwipeAction,
     chapterSwipeEndAction: LibraryPreferences.ChapterSwipeAction,
     // SY -->
@@ -1373,6 +1380,10 @@ private fun LazyListScope.sharedChapterItems(
                     read = item.chapter.read,
                     bookmark = item.chapter.bookmark,
                     selected = item.selected,
+                    onReorder = if (isAnyChapterSelected && manga.isLocal() && onKomoraMove != null) {
+                        { delta -> onKomoraMove(item.id, delta) }
+                    } else null,
+                    onReorderScroll = { delta -> chapterListState.dispatchRawDelta(delta) },
                     downloadIndicatorEnabled =
                     !isAnyChapterSelected && !(mergedData?.manga?.get(item.chapter.mangaId) ?: manga).isLocal(),
                     downloadStateProvider = { item.downloadState },

@@ -55,7 +55,6 @@ fun MangaToolbar(
     onClickSourceSettings: (() -> Unit)?,
     onClearManga: () -> Unit,
     onKomoraDelete: (() -> Unit)? = null,
-    onKomoraOrder: (() -> Unit)? = null,
     onOpenMangaFolder: (() -> Unit)?,
     // KMK <--
     onClickRecommend: (() -> Unit)?,
@@ -137,10 +136,8 @@ fun MangaToolbar(
                                 onClick = onInvertSelection,
                             ),
                         )
-                        onKomoraOrder?.let { add(AppBar.OverflowAction(title = "회차 순서 편집", onClick = it)) }
                         return@apply
                     }
-                    onKomoraOrder?.let { add(AppBar.OverflowAction(title = "회차 순서 편집", onClick = it)) }
                     onKomoraDelete?.let { add(AppBar.OverflowAction(title = "작품 삭제", onClick = it)) }
                     if (onClickDownload != null) {
                         add(

@@ -1,6 +1,8 @@
 package eu.kanade.presentation.browse.components
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.ViewModule
 import androidx.compose.material3.Text
@@ -43,6 +45,9 @@ fun BrowseSourceToolbar(
     // KMK -->
     toggleSelectionMode: () -> Unit,
     isRunning: Boolean,
+    onKomoraAdd: (() -> Unit)? = null,
+    onKomoraSort: (() -> Unit)? = null,
+    onKomoraDownloads: (() -> Unit)? = null,
     // KMK <--
 ) {
     // Avoid capturing unstable source in actions lambda
@@ -76,15 +81,20 @@ fun BrowseSourceToolbar(
                             )
                         }
                         // KMK -->
+                        onKomoraAdd?.let { add(AppBar.Action(title = "추가", icon = Icons.Outlined.Add, onClick = it)) }
+                        onKomoraSort?.let { add(AppBar.Action(title = "정렬", icon = Icons.AutoMirrored.Outlined.Sort, onClick = it)) }
                         add(bulkSelectionButton(isRunning, toggleSelectionMode))
-                        add(
+                        onKomoraDownloads?.let { add(AppBar.OverflowAction(title = "다운로드 관리", onClick = it)) }
+                        if (onKomoraAdd == null) add(
                             AppBar.OverflowAction(
                                 title = stringResource(MR.strings.pref_incognito_mode),
                                 onClick = onToggleIncognito,
                             ),
                         )
                         // KMK <--
-                        if (isLocalSource) {
+                        if (onKomoraAdd != null) {
+                            // Built-in catalogue has no remote webview or local help link.
+                        } else if (isLocalSource) {
                             add(
                                 AppBar.OverflowAction(
                                     title = stringResource(MR.strings.label_help),

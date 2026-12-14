@@ -1,6 +1,10 @@
 package eu.kanade.presentation.manga.components
 
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.material.icons.outlined.DragHandle
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -68,6 +72,8 @@ fun MangaChapterListItem(
     onDownloadClick: ((ChapterDownloadAction) -> Unit)?,
     onChapterSwipe: (LibraryPreferences.ChapterSwipeAction) -> Unit,
     modifier: Modifier = Modifier,
+    onReorder: ((Int) -> Unit)? = null,
+    onReorderScroll: ((Float) -> Float)? = null,
 ) {
     // KMK -->
     val swipeBackground = MaterialTheme.colorScheme.primaryContainer
@@ -95,10 +101,12 @@ fun MangaChapterListItem(
         )
     }
 
+    val reorder by rememberUpdatedState(onReorder)
+    val reorderScroll by rememberUpdatedState(onReorderScroll)
     SwipeableActionsBox(
         modifier = modifier.clipToBounds(),
-        startActions = listOfNotNull(swipeStart),
-        endActions = listOfNotNull(swipeEnd),
+        startActions = if (onReorder == null) listOfNotNull(swipeStart) else emptyList(),
+        endActions = if (onReorder == null) listOfNotNull(swipeEnd) else emptyList(),
         swipeThreshold = swipeActionThreshold,
         backgroundUntilSwipeThreshold = MaterialTheme.colorScheme.surfaceContainerLowest,
     ) {
@@ -111,6 +119,29 @@ fun MangaChapterListItem(
                 )
                 .padding(start = 16.dp, top = 12.dp, end = 8.dp, bottom = 12.dp),
         ) {
+            if (onReorder != null) {
+                Icon(
+                    imageVector = Icons.Outlined.DragHandle,
+                    contentDescription = "회차 순서 변경",
+                    modifier = Modifier.size(40.dp).pointerInput(Unit) {
+                        var distance = 0f
+                        var steps = 0
+                        val threshold = 56.dp.toPx()
+                        detectVerticalDragGestures(
+                            onDragStart = { distance = 0f; steps = 0 },
+                            onVerticalDrag = { change, amount ->
+                                change.consume()
+                                distance += amount
+                                while (distance >= threshold) { steps++; distance -= threshold }
+                                while (distance <= -threshold) { steps--; distance += threshold }
+                                if (kotlin.math.abs(steps) > 2) reorderScroll?.invoke(amount)
+                            },
+                            onDragEnd = { if (steps != 0) reorder?.invoke(steps) },
+                            onDragCancel = {},
+                        )
+                    },
+                )
+            }
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(6.dp),

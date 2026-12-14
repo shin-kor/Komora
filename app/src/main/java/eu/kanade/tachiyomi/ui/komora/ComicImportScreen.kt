@@ -15,7 +15,13 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
+import tachiyomi.presentation.core.components.material.Scaffold
+import eu.kanade.presentation.components.AppBar
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -66,7 +72,8 @@ internal class ComicImportScreen(private val initialTarget: String? = null, priv
         var showPages by remember { mutableStateOf(false) }
         val prefs = remember { context.getSharedPreferences("komora_download_settings", 0) }
         var parallelism by remember { mutableStateOf(prefs.getInt("parallelism", 3).coerceIn(1, 5)) }
-        var queued by remember { mutableStateOf(false) }
+        var queued by remember { mutableStateOf<String?>(null) }
+        var settings by remember { mutableStateOf(false) }
         var job by remember { mutableStateOf<Job?>(null) }
         var queueText by remember { mutableStateOf("") }
         var cover by remember { mutableStateOf<ByteArray?>(null) }
@@ -93,30 +100,44 @@ internal class ComicImportScreen(private val initialTarget: String? = null, priv
             )
         }
         BackHandler(busy) { job?.cancel() }
-        Scaffold { padding ->
+        queued?.let { message ->
+            AlertDialog(
+                onDismissRequest = { queued = null; navigator.pop() },
+                title = { Text("다운로드 시작") },
+                text = { Text(message + "\n백그라운드에서 다운로드가 진행됩니다.") },
+                confirmButton = { TextButton(onClick = { queued = null; navigator.pop() }) { Text("확인") } },
+                dismissButton = { TextButton(onClick = { queued = null; navigator.replace(KomoraDownloadScreen()) }) { Text("다운로드 관리") } },
+            )
+        }
+        if (settings) {
+            AlertDialog(
+                onDismissRequest = { settings = false },
+                title = { Text("다운로드 설정") },
+                text = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("동시 이미지: $parallelism", Modifier.weight(1f))
+                        TextButton(onClick = { parallelism = (parallelism - 1).coerceAtLeast(1); prefs.edit().putInt("parallelism", parallelism).apply() }) { Text("-") }
+                        TextButton(onClick = { parallelism = (parallelism + 1).coerceAtMost(5); prefs.edit().putInt("parallelism", parallelism).apply() }) { Text("+") }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { settings = false }) { Text("확인") } },
+            )
+        }
+        Scaffold(topBar = {
+            AppBar(title = if (initialTarget == null) "작품 추가" else "회차 추가", subtitle = DCtoonSource.NAME,
+                navigateUp = { if (busy) job?.cancel() else navigator.pop() },
+                actions = {
+                    IconButton(onClick = { navigator.push(KomoraDownloadScreen()) }) { Icon(Icons.Outlined.Download, "다운로드 관리") }
+                    IconButton(onClick = { settings = true }) { Icon(Icons.Outlined.Settings, "다운로드 설정") }
+                },
+            )
+        }) { padding ->
             LazyColumn(
                 modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 item {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = {
-                            if (busy) job?.cancel() else navigator.pop()
-                        }) { Text(stringResource(KMR.strings.komora_cancel)) }
-                        Text(
-                            DCtoonSource.NAME,
-                            style = MaterialTheme.typography.titleLarge,
-                        )
-                    }
-                    Text(stringResource(KMR.strings.komora_import_title))
-                    initialTitle?.let { Text("추가 대상: $it") }
-                    TextButton(onClick = { navigator.push(KomoraDownloadScreen()) }) { Text("다운로드 관리") }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("동시 이미지: $parallelism")
-                        TextButton(onClick = { parallelism = (parallelism - 1).coerceAtLeast(1); prefs.edit().putInt("parallelism", parallelism).apply() }) { Text("-") }
-                        TextButton(onClick = { parallelism = (parallelism + 1).coerceAtMost(5); prefs.edit().putInt("parallelism", parallelism).apply() }) { Text("+") }
-                    }
-                    if (queued) Text("다운로드 대기열에 추가했습니다.")
+                    initialTitle?.let { Text("추가 대상: $it", style = MaterialTheme.typography.titleMedium) }
                     OutlinedTextField(
                         value = url,
                         onValueChange = {
@@ -168,7 +189,7 @@ internal class ComicImportScreen(private val initialTarget: String? = null, priv
                         try {
                             queue.forEach { ComicExtractors.requireExtractor(it, if (initialTarget == null) DCtoonComicExtractor else null) }
                             KomoraDownloadWorker.enqueue(context, queue.map { ImportEntry(it) }, initialTitle.orEmpty(), initialTarget, parallelism = parallelism)
-                            queued = true
+                            queued = "${initialTitle ?: DCtoonSource.NAME} · ${queue.size}개 URL을 대기열에 추가했습니다."
                             queueText = ""
                             error = null
                         } catch (e: Exception) {
@@ -234,9 +255,8 @@ internal class ComicImportScreen(private val initialTarget: String? = null, priv
                                         }
                                     }
                                     KomoraDownloadWorker.enqueue(context, entries, title, target, group = true, parallelism = parallelism)
-                                    queued = true
+                                    queued = "$title · ${entries.size}개 회차를 대기열에 추가했습니다."
                                     comic = null
-                                    if (initialTarget != null) navigator.pop()
                                 } catch (e: Exception) {
                                     error = e.message ?: failure
                                 }

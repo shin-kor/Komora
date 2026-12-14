@@ -23,6 +23,10 @@ import androidx.work.WorkManager
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.presentation.util.Screen
+import eu.kanade.presentation.components.AppBar
+import tachiyomi.presentation.core.components.material.Scaffold
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.HorizontalDivider
 import org.json.JSONObject
 
 internal class KomoraDownloadScreen : Screen() {
@@ -35,10 +39,9 @@ internal class KomoraDownloadScreen : Screen() {
         val jobs by flow.collectAsState(initial = emptyList())
         val latest = jobs.groupBy { it.tags.firstOrNull { tag -> tag.startsWith("${KomoraDownloadWorker.TAG}:") } }
             .mapNotNull { (_, group) -> group.firstOrNull { !it.state.isFinished } ?: group.lastOrNull() }
-        LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Scaffold(topBar = { AppBar(title = "다운로드 관리", navigateUp = { navigator.pop() }) }) { padding ->
+        LazyColumn(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
-                TextButton(onClick = { navigator.pop() }) { Text("뒤로") }
-                Text("Komora 다운로드 관리")
                 if (latest.isEmpty()) Text("다운로드 없음")
             }
             items(latest, key = { it.id }) { info ->
@@ -66,6 +69,7 @@ internal class KomoraDownloadScreen : Screen() {
                     }
                 }
             }
+        }
         }
     }
 }

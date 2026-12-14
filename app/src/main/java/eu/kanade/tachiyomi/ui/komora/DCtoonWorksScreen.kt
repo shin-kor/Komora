@@ -1,25 +1,18 @@
 package eu.kanade.tachiyomi.ui.komora
 
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.layout.width
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Checkbox
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.platform.LocalContext
-import eu.kanade.presentation.manga.components.MangaCover
-import tachiyomi.domain.manga.model.asMangaCover
-import kotlinx.coroutines.launch
-import androidx.compose.foundation.layout.Arrangement
+import android.content.res.Configuration
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -27,45 +20,65 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.paging.PagingData
+import androidx.paging.compose.collectAsLazyPagingItems
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
+import eu.kanade.domain.source.service.SourcePreferences
+import eu.kanade.presentation.browse.BrowseSourceContent
+import eu.kanade.presentation.browse.components.BrowseSourceToolbar
+import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.ui.manga.MangaScreen
+import exh.metadata.metadata.RaisedSearchMetadata
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import tachiyomi.domain.library.model.LibraryManga
+import tachiyomi.domain.library.service.LibraryPreferences
+import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.repository.MangaRepository
+import tachiyomi.presentation.core.components.material.Scaffold
+import tachiyomi.presentation.core.screens.LoadingScreen
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.net.URI
 
 internal class DCtoonWorksScreen : Screen() {
-    @OptIn(ExperimentalFoundationApi::class)
     @Composable
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow
         val context = LocalContext.current
         val scope = rememberCoroutineScope()
         val prefs = remember { context.getSharedPreferences("komora_catalogue", 0) }
-        var query by remember { mutableStateOf("") }
-        var sort by remember { mutableStateOf(prefs.getInt("sort", 0)) }
+        val sourcePrefs = remember { Injekt.get<SourcePreferences>() }
+        val libraryPrefs = remember { Injekt.get<LibraryPreferences>() }
+        val snackbar = remember { SnackbarHostState() }
+        var display by remember { mutableStateOf(sourcePrefs.sourceDisplayMode().get()) }
+        var query by remember { mutableStateOf<String?>(null) }
+        var sort by remember { mutableStateOf(prefs.getInt("sort", 0).coerceIn(0, 6)) }
         var descending by remember { mutableStateOf(prefs.getBoolean("descending", false)) }
         var selected by remember { mutableStateOf(emptySet<Long>()) }
         var delete by remember { mutableStateOf(false) }
+        var sortDialog by remember { mutableStateOf(false) }
+        var orderDialog by remember { mutableStateOf(false) }
         var busy by remember { mutableStateOf(false) }
         var customIds by remember { mutableStateOf(prefs.getString("order", "").orEmpty().split(",").mapNotNull { it.toLongOrNull() }) }
-        var editing by remember { mutableStateOf(false) }
         var works by remember { mutableStateOf(emptyList<LibraryManga>()) }
         var loading by remember { mutableStateOf(true) }
         var error by remember { mutableStateOf<String?>(null) }
-        var refresh by remember { mutableStateOf(0) }
-        LaunchedEffect(refresh) {
+        LaunchedEffect(Unit) {
             try {
                 Injekt.get<MangaRepository>().getLibraryMangaAsFlow().collectLatest { library ->
                     works = withContext(Dispatchers.IO) {
@@ -77,23 +90,36 @@ internal class DCtoonWorksScreen : Screen() {
                     }
                     loading = false
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
+            } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 loading = false
                 error = e.message ?: "작품 목록 조회 실패"
             }
         }
-        val filtered = works.filter { it.manga.title.contains(query, ignoreCase = true) }
-        val ordered = when (sort) {
-            1 -> filtered.sortedBy { it.manga.dateAdded }
-            2 -> filtered.sortedBy { it.lastRead }
-            3 -> filtered.sortedBy { it.chapterFetchedAt }
-            4 -> filtered.sortedBy { it.totalChapters }
-            5 -> filtered.sortedBy { it.unreadCount }
-            6 -> filtered.sortedBy { customIds.indexOf(it.id).takeIf { index -> index >= 0 } ?: Int.MAX_VALUE }
-            else -> filtered.sortedBy { it.manga.title.lowercase() }
-        }.let { if (descending && sort != 6) it.reversed() else it }
+        val ordered = remember(works, query, sort, descending, customIds) {
+            val filtered = works.filter { it.manga.title.contains(query.orEmpty(), ignoreCase = true) }
+            when (sort) {
+                1 -> filtered.sortedBy { it.manga.dateAdded }
+                2 -> filtered.sortedBy { it.lastRead }
+                3 -> filtered.sortedBy { it.chapterFetchedAt }
+                4 -> filtered.sortedBy { it.totalChapters }
+                5 -> filtered.sortedBy { it.unreadCount }
+                6 -> filtered.sortedBy { customIds.indexOf(it.id).takeIf { index -> index >= 0 } ?: Int.MAX_VALUE }
+                else -> filtered.sortedBy { it.manga.title.lowercase() }
+            }.let { if (descending && sort != 6) it.reversed() else it }
+        }
+        val paging = remember(ordered) {
+            flowOf(PagingData.from(ordered.map { MutableStateFlow<Pair<Manga, RaisedSearchMetadata?>>(it.manga to null) as StateFlow<Pair<Manga, RaisedSearchMetadata?>> }))
+        }.collectAsLazyPagingItems()
+        val columns = if (LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE) libraryPrefs.landscapeColumns().get() else libraryPrefs.portraitColumns().get()
+        fun navigateUp() {
+            when {
+                selected.isNotEmpty() -> selected = emptySet()
+                query != null -> query = null
+                else -> navigator.pop()
+            }
+        }
+        BackHandler(selected.isNotEmpty() || query != null) { navigateUp() }
+        fun toggle(manga: Manga) { selected = if (manga.id in selected) selected - manga.id else selected + manga.id }
         if (delete) {
             KomoraDeleteDialog(works.filter { it.id in selected }.map { it.manga }, { delete = false }) { files ->
                 delete = false
@@ -106,80 +132,82 @@ internal class DCtoonWorksScreen : Screen() {
                 }
             }
         }
-        error?.let { message ->
+        error?.let { KomoraErrorDialog(it) { error = null } }
+        if (sortDialog) {
             AlertDialog(
-                onDismissRequest = { error = null },
-                title = { Text("작품 목록 오류") },
-                text = { Text(message) },
-                confirmButton = { TextButton(onClick = { error = null; loading = true; refresh++ }) { Text("다시 시도") } },
-                dismissButton = { TextButton(onClick = { error = null }) { Text("닫기") } },
+                onDismissRequest = { sortDialog = false },
+                title = { Text("정렬") },
+                text = {
+                    Column {
+                        listOf("제목", "추가일", "최근 읽음", "최근 회차", "회차 수", "안 읽음", "사용자 지정").forEachIndexed { index, label ->
+                            TextButton(onClick = {
+                                sort = index
+                                prefs.edit().putInt("sort", index).apply()
+                                sortDialog = false
+                                if (index == 6) orderDialog = true
+                            }) { Text(if (sort == index) "✓ $label" else label) }
+                        }
+                        TextButton(onClick = { descending = !descending; prefs.edit().putBoolean("descending", descending).apply() }) { Text(if (descending) "내림차순" else "오름차순") }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { sortDialog = false }) { Text("확인") } },
             )
         }
-        LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            item {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { navigator.pop() }) { Text("뒤로") }
-                    Text("DCtoon", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                    TextButton(onClick = { navigator.push(ComicImportScreen()) }) { Text("+ 추가") }
-                }
-                Row {
-                    TextButton(onClick = { navigator.push(KomoraDownloadScreen()) }) { Text("다운로드 관리") }
-                    TextButton(onClick = { loading = true; refresh++ }) { Text("새로고침") }
-                }
-                OutlinedTextField(value = query, onValueChange = { query = it }, label = { Text("작품 검색") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    val names = listOf("제목", "추가일", "최근 읽음", "최근 회차", "회차 수", "안 읽음", "사용자 지정")
-                    TextButton(onClick = {
-                        sort = (sort + 1) % names.size
-                        prefs.edit().putInt("sort", sort).apply()
-                    }) { Text("정렬: ${names[sort.coerceIn(0, 6)]}") }
-                    TextButton(onClick = {
-                        descending = !descending
-                        prefs.edit().putBoolean("descending", descending).apply()
-                    }) { Text(if (descending) "내림차순" else "오름차순") }
-                    TextButton(onClick = {
-                        if (!editing) { customIds = ordered.map { it.id }; sort = 6; query = "" }
-                        editing = !editing
-                        prefs.edit().putInt("sort", sort).putString("order", customIds.joinToString(",")).apply()
-                    }) { Text(if (editing) "완료" else "순서 편집") }
-                }
-                if (selected.isNotEmpty()) {
-                    Row {
-                        TextButton(onClick = { selected = works.map { it.id }.toSet() }) { Text("전체 선택") }
-                        TextButton(onClick = { selected = emptySet() }) { Text("해제") }
-                        TextButton(enabled = !busy, onClick = { delete = true }) { Text("삭제 ${selected.size}") }
-                    }
-                }
-                Text(if (loading) "작품 불러오는 중" else "수집한 작품 ${works.size}개")
-                if (!loading && works.isEmpty()) Text("아직 수집한 작품이 없습니다. 추가 버튼으로 URL을 가져오세요.")
-            }
-            items(ordered, key = { it.id }) { entry ->
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    if (selected.isNotEmpty()) Checkbox(checked = entry.id in selected, onCheckedChange = { selected = if (it) selected + entry.id else selected - entry.id })
-                    MangaCover.Book(entry.manga.asMangaCover(), modifier = Modifier.width(56.dp), contentDescription = entry.manga.title)
-                    Column(Modifier.weight(1f).combinedClickable(
-                        onClick = { if (selected.isEmpty()) navigator.push(MangaScreen(entry.id)) else selected = if (entry.id in selected) selected - entry.id else selected + entry.id },
-                        onLongClick = { selected = selected + entry.id },
-                    ).padding(12.dp)) {
-                        Text(entry.manga.title, style = MaterialTheme.typography.titleMedium)
-                        Text("전체 ${entry.totalChapters}회차 · 안 읽음 ${entry.unreadCount}회차")
-                    }
-                    if (editing) {
-                        fun move(delta: Int) {
-                            val ids = ordered.map { it.id }.toMutableList()
-                            val from = ids.indexOf(entry.id)
-                            val to = from + delta
-                            if (to in ids.indices) {
-                                ids.add(to, ids.removeAt(from))
-                                customIds = ids
-                                prefs.edit().putString("order", ids.joinToString(",")).apply()
+        if (orderDialog) {
+            val all = works.sortedBy { customIds.indexOf(it.id).takeIf { index -> index >= 0 } ?: Int.MAX_VALUE }
+            AlertDialog(
+                onDismissRequest = { orderDialog = false },
+                title = { Text("작품 순서") },
+                text = {
+                    androidx.compose.foundation.lazy.LazyColumn {
+                        items(all.size) { index ->
+                            val entry = all[index]
+                            androidx.compose.foundation.layout.Row {
+                                Text(entry.manga.title, Modifier.weight(1f))
+                                fun move(delta: Int) {
+                                    val ids = all.map { it.id }.toMutableList()
+                                    if (index + delta in ids.indices) {
+                                        ids.add(index + delta, ids.removeAt(index))
+                                        customIds = ids
+                                        prefs.edit().putString("order", ids.joinToString(",")).apply()
+                                    }
+                                }
+                                TextButton(onClick = { move(-1) }) { Text("↑") }
+                                TextButton(onClick = { move(1) }) { Text("↓") }
                             }
                         }
-                        TextButton(onClick = { move(-1) }) { Text("↑") }
-                        TextButton(onClick = { move(1) }) { Text("↓") }
-                    } else TextButton(onClick = { navigator.push(ComicImportScreen(entry.manga.url, entry.manga.title)) }) { Text("+ 회차") }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { orderDialog = false }) { Text("완료") } },
+            )
+        }
+        Scaffold(
+            topBar = {
+                if (selected.isNotEmpty()) {
+                    AppBar(title = DCtoonSource.NAME, actionModeCounter = selected.size, onCancelActionMode = { selected = emptySet() }, actionModeActions = {
+                        IconButton(onClick = { selected = ordered.map { it.id }.toSet() }) { Icon(Icons.Outlined.SelectAll, "전체 선택") }
+                        IconButton(enabled = !busy, onClick = { delete = true }) { Icon(Icons.Outlined.Delete, "작품 삭제") }
+                    })
+                } else {
+                    BrowseSourceToolbar(
+                        searchQuery = query, onSearchQueryChange = { query = it }, source = DCtoonSource,
+                        displayMode = display, onDisplayModeChange = { display = it; sourcePrefs.sourceDisplayMode().set(it) },
+                        navigateUp = ::navigateUp, onWebViewClick = {}, onHelpClick = {}, onToggleIncognito = {},
+                        onSettingsClick = null, onSearch = { query = it }, toggleSelectionMode = { selected = ordered.firstOrNull()?.let { setOf(it.id) }.orEmpty() }, isRunning = busy,
+                        onKomoraAdd = { navigator.push(ComicImportScreen()) }, onKomoraSort = { sortDialog = true },
+                        onKomoraDownloads = { navigator.push(KomoraDownloadScreen()) },
+                    )
                 }
-            }
+            },
+            snackbarHost = { SnackbarHost(snackbar) },
+        ) { padding ->
+            if (loading) LoadingScreen(Modifier.padding(padding)) else BrowseSourceContent(
+                source = DCtoonSource, mangaList = paging, columns = if (columns == 0) GridCells.Adaptive(128.dp) else GridCells.Fixed(columns),
+                ehentaiBrowseDisplayMode = false, displayMode = display, snackbarHostState = snackbar, contentPadding = padding,
+                onWebViewClick = null, onHelpClick = null, onLocalSourceHelpClick = null,
+                onMangaClick = { if (selected.isEmpty()) navigator.push(MangaScreen(it.id)) else toggle(it) },
+                onMangaLongClick = { toggle(it) }, selection = works.filter { it.id in selected }.map { it.manga },
+            )
         }
     }
 }

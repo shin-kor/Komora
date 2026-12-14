@@ -56,7 +56,6 @@ import eu.kanade.tachiyomi.ui.komora.KomoraLibrary
 import eu.kanade.tachiyomi.ui.komora.KomoraDelete
 import eu.kanade.tachiyomi.ui.komora.KomoraDeleteDialog
 import eu.kanade.tachiyomi.ui.komora.KomoraErrorDialog
-import eu.kanade.tachiyomi.ui.komora.KomoraOrderScreen
 import eu.kanade.tachiyomi.ui.komora.KomoraManageScreen
 import eu.kanade.presentation.manga.components.ClearMangaDialog
 import eu.kanade.presentation.manga.components.DeleteChaptersDialog
@@ -444,7 +443,7 @@ class MangaScreen(
             }.takeIf { isConfigurableSource },
             onClearManga = { screenModel.showClearMangaDialog() },
             onKomoraDelete = { deleteWork = true }.takeIf { successState.source.id == 0L },
-            onKomoraOrder = { navigator.push(KomoraOrderScreen(successState.manga.url)); Unit }.takeIf { successState.source.id == 0L },
+            onKomoraMove = screenModel::moveKomoraChapter.takeIf { successState.source.id == 0L },
             onOpenMangaFolder = {
                 if (successState.mergedData == null) {
                     screenModel.openMangaFolder(screenModel.source, screenModel.manga)

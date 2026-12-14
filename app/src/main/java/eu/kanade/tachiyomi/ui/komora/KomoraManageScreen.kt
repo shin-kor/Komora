@@ -26,6 +26,8 @@ import androidx.compose.ui.unit.dp
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.presentation.util.Screen
+import eu.kanade.presentation.components.AppBar
+import tachiyomi.presentation.core.components.material.Scaffold
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -96,13 +98,12 @@ internal class KomoraManageScreen(private val work: String) : Screen() {
                 dismissButton = { TextButton(onClick = { confirm = null }) { Text("취소") } },
             )
         }
+        Scaffold(topBar = { AppBar(title = "작품 관리", navigateUp = { if (!busy) navigator.pop() }) }) { padding ->
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(16.dp),
+            modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             item {
-                TextButton(enabled = !busy, onClick = { navigator.pop() }) { Text("뒤로") }
-                Text("Komora 작품 관리", style = MaterialTheme.typography.titleLarge)
                 Text(work)
                 Text(message)
                 Text("원본 게시글")
@@ -155,6 +156,7 @@ internal class KomoraManageScreen(private val work: String) : Screen() {
                 }) { Text("선택 백업 복원") }
                 Text("신규 백업은 회차 읽기 기록·북마크를 포함합니다. 전체 앱 설정은 기존 백업 기능을 이용하세요.")
             }
+        }
         }
     }
 }

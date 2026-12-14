@@ -39,3 +39,6 @@
 
 ## Catalogue and progress iteration
 - DCtoon cover list, search, multi-select delete and persisted sort controls, manual work order via up/down controls; persisted import parallelism and page-level progress. Grid mode, global library custom sort, per-image resumption, individual series previews and complete unified queue still pending. Atoon deferred.
+
+## UI consistency iteration
+- User-approved: existing chapter multi-selection + inline drag handle, reuse local browse UI, confirm download popup before returning. Reuse BrowseSourceContent and BrowseSourceToolbar with local DB Manga instances, source preferences, search/display modes, selection/delete and sort. No DCtoon proxy DB records. Existing chapter item drag writes rank on release, selection retained; no external ordering screen navigation. Import/download/manage use existing AppBar + Scaffold. Download enqueue confirmation includes count and manage shortcut. Fine-tuning live drag animation and completion messaging still pending real device checks. Atoon deferred. Before future development, ask decision questions when needed, include final 기타 free text, repeat follow-ups as necessary; after confirmation implement/commit/push/build directly.
