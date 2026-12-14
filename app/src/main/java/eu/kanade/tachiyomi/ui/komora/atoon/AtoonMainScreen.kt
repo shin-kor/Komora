@@ -29,6 +29,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -45,6 +46,7 @@ import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.ui.webview.WebViewScreen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import java.io.File
 import tachiyomi.presentation.core.components.material.Scaffold
 
 internal class AtoonMainScreen : Screen() {
@@ -57,11 +59,13 @@ internal class AtoonMainScreen : Screen() {
         val state = rememberLazyListState()
         var rows by remember { mutableStateOf(emptyList<AtoonComic>()) }
         var cursor by remember { mutableStateOf<String?>(null) }
+        var coverGeneration by remember { mutableStateOf(0) }
         var busy by remember { mutableStateOf(false) }
         var error by remember { mutableStateOf<String?>(null) }
         fun fetch(reset: Boolean) {
             if (busy || (!reset && cursor == null)) return
             AtoonDiagnostics.add("UI refresh=$reset; current rows=${rows.size}; cursor=$cursor")
+            if (reset) coverGeneration++
             busy = true
             scope.launch {
                 try {
@@ -105,8 +109,35 @@ internal class AtoonMainScreen : Screen() {
                     LazyColumn(state = state, modifier = Modifier.weight(1f)) {
                         items(rows, key = { it.toonId }) { comic ->
                             Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                AsyncImage(model = comic.coverUrl, contentDescription = "표지", modifier = Modifier.width(112.dp).height(168.dp)
-                                    .combinedClickable(onClick = { error = "상세 페이지 연동 준비 중" }), contentScale = ContentScale.Fit)
+                                val cover by produceState<File?>(null, comic.toonId, comic.coverUrl, coverGeneration) {
+                                    value = null
+                                    val url = comic.coverUrl
+                                    if (url != null) {
+                                        try {
+                                            value = repo.cachedImage(comic, url, "cover", emptySet())
+                                        } catch (e: CancellationException) {
+                                            throw e
+                                        } catch (e: Exception) {
+                                            AtoonDiagnostics.add("Cover failure: ${comic.toonId}; ${e.javaClass.simpleName}: ${e.message}; cause: ${e.cause}")
+                                        }
+                                    } else {
+                                        AtoonDiagnostics.add("Cover URL missing: ${comic.toonId}")
+                                    }
+                                }
+                                AsyncImage(
+                                    model = cover,
+                                    contentDescription = "표지",
+                                    modifier = Modifier.width(112.dp).height(168.dp)
+                                        .combinedClickable(onClick = { error = "상세 페이지 연동 준비 중" }),
+                                    contentScale = ContentScale.Fit,
+                                    onSuccess = { AtoonDiagnostics.add("Cover displayed: ${comic.toonId}") },
+                                    onError = { state ->
+                                        if (cover != null) {
+                                            val failure = state.result.throwable
+                                            AtoonDiagnostics.add("Cover decode failed: ${comic.toonId}; ${failure.javaClass.simpleName}: ${failure.message}")
+                                        }
+                                    },
+                                )
                                 Column(Modifier.weight(1f).combinedClickable(onClick = { error = "상세 페이지 연동 준비 중" })) {
                                     Text(comic.title, style = MaterialTheme.typography.titleMedium)
                                     Text(comic.authors.joinToString(", "))
