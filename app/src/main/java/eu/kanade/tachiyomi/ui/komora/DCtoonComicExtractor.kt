@@ -14,6 +14,11 @@ internal object DCtoonComicExtractor : ComicExtractor {
         val uri = URI(url)
         val mobile = Regex("""/board/([^/]+)/(\d+)/?$""").matchEntire(uri.path)
         if (mobile != null) return "https://m.dcinside.com/board/${mobile.groupValues[1]}/${mobile.groupValues[2]}"
+        // Desktop series links may use the public short permalink /gallery/number.
+        if (uri.host.equals("gall.dcinside.com", ignoreCase = true)) {
+            val short = Regex("""/([A-Za-z0-9_-]+)/(\d+)/?$""").matchEntire(uri.path)
+            if (short != null) return "https://m.dcinside.com/board/" + short.groupValues[1] + "/" + short.groupValues[2]
+        }
         val query = uri.rawQuery.orEmpty().split('&').mapNotNull {
             val pair = it.split('=', limit = 2)
             if (pair.size == 2) pair[0] to pair[1] else null
@@ -69,10 +74,24 @@ internal object DCtoonComicExtractor : ComicExtractor {
     fun seriesGroups(document: Document): List<ComicSeries> {
         val groups = mutableListOf<ComicSeries>()
         val containers = document.select(".dc_series, .series_list, .series_wrap, .series_box, .series_content, .series_cont")
-        val headingNodes = document.getAllElements().filter { element ->
-            element.ownText().trim().startsWith("[시리즈]") && element.text().length < 300
+        // Official series headings can be outside the known CSS containers.
+        // Match the explicit heading and bullet-style chapter links in document order.
+        val headingPattern = Regex("""^\[\s*시리즈\s*\]\s*""")
+        val nodes = document.getAllElements()
+        fun headingText(element: Element): String? {
+            if (element.tagName() in listOf("script", "style", "body", "html")) return null
+            val own = element.ownText().trim()
+            val full = element.text().trim()
+            val text = if (headingPattern.containsMatchIn(own) && full.length <= 300) full
+            else if (full.length <= 300 && headingPattern.containsMatchIn(full) &&
+                element.children().none { headingPattern.containsMatchIn(it.text().trim()) } &&
+                element.select("a[href]").none { chapterLink(it) != null }) full else return null
+            return text.replaceFirst(headingPattern, "").trim().ifBlank { "시리즈" }
         }
-        if (headingNodes.isNotEmpty()) {
+        val headings = nodes.mapNotNull { node -> headingText(node)?.let { node to it } }
+            .filter { (node, _) -> node.select("a[href]").none { chapterLink(it) != null } }
+        if (headings.isNotEmpty()) {
+            val headingMap = headings.toMap()
             var heading: String? = null
             var links = mutableListOf<ComicChapter>()
             fun finish() {
@@ -80,18 +99,19 @@ internal object DCtoonComicExtractor : ComicExtractor {
                 if (links.isNotEmpty()) groups += ComicSeries("heading-" + groups.size, name, sortedComicChapters(links))
             }
             val allowed = containers.flatMap { it.select("a[href]") }.toSet()
-            document.getAllElements().forEach { element ->
-                if (headingNodes.any { it === element }) {
+            nodes.forEach { element ->
+                val label = headingMap[element]
+                if (label != null) {
                     finish()
-                    heading = element.text().removePrefix("[시리즈]").trim()
+                    heading = label
                     links = mutableListOf()
-                } else if (element.tagName() == "a" && element in allowed && heading != null) {
-                    chapterLink(element)?.let { links += it }
+                } else if (element.tagName() == "a" && heading != null) {
+                    val bullet = element.text().trimStart().firstOrNull() in listOf('·', 'ㆍ', '•', '∙', '・')
+                    if (element in allowed || bullet) chapterLink(element)?.let { links += it }
                 }
             }
             finish()
-            if (groups.size == headingNodes.size) return groups
-            groups.clear()
+            if (groups.isNotEmpty()) return groups
         }
         val seen = mutableSetOf<String>()
         val candidates = containers.filter { box ->

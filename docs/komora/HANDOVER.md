@@ -54,3 +54,6 @@
 
 ## Shallow per-chapter inspection and failure isolation
 - Main page discovers direct series only. Compare canonical URLs with selected work before inspecting new chapter HTML in batches of three; 300ms between batches. Reuse extracted main page and inspected image URLs/referrer, no recursive series discovery or image byte retrieval except optional preview. Default deselect duplicates, suspected indexes, zero images, failed or uninspected pages. User can opt in to nonduplicate candidates. Destination/series changes recompute. Download queue skips duplicate URLs before network, accepts selected index body images, continues after per-entry failure, persists failure list and supports individual retry. Cached URL fallback refreshes HTML once. Existing retry history retained. Automated tests paused; live site and device checks required.
+
+## Series extraction follow-up
+- #41 device screenshot confirms index recognized as single post. Public desktop page has two explicit [시리즈] headings and 95 bullet links; first link resolves via desktop short permalink /comic_new3/10567416. Support desktop short URLs and explicit heading/bullet discovery beyond known CSS classes. No hardcoded work or post IDs. Raw mobile/desktop HTML unavailable to development environment; live device validation required.
