@@ -50,11 +50,11 @@ import eu.kanade.tachiyomi.ui.webview.WebViewScreen
 import eu.kanade.tachiyomi.ui.manga.MangaScreen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import okhttp3.HttpUrl.Companion.toHttpUrl
+import androidx.compose.foundation.clickable
 import java.io.File
 import tachiyomi.presentation.core.components.material.Scaffold
 
-internal class AtoonMainScreen : Screen() {
+internal class AtoonMainScreen(private val searchKind: String? = null, private val searchValue: String? = null) : Screen() {
     // Voyager serializes Screen instances when the Activity stops. Keep Compose
     // state out of that serialized object graph, and recreate it after restore.
     @Transient
@@ -69,6 +69,7 @@ internal class AtoonMainScreen : Screen() {
     private var savedIndex = 0
     private var savedOffset = 0
 
+    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
     @Composable
     override fun Content() {
         val runtime = remember { runtimeState ?: RuntimeState().also { runtimeState = it } }
@@ -106,7 +107,7 @@ internal class AtoonMainScreen : Screen() {
             busy = true
             scope.launch {
                 try {
-                    val page = repo.main(AtoonQuery(), if (reset) null else runtime.cursor)
+                    val page = repo.main(AtoonQuery(text = searchValue.orEmpty(), kind = searchKind), if (reset) null else runtime.cursor)
                     runtime.rows = ((if (reset) emptyList() else runtime.rows) + page.comics).distinctBy { it.toonId }
                     AtoonDiagnostics.add("UI displayed rows: ${runtime.rows.size}; received: ${page.comics.size}")
                     runtime.cursor = page.next.takeUnless { !reset && it == runtime.cursor }
@@ -145,10 +146,10 @@ internal class AtoonMainScreen : Screen() {
             AtoonPreviewDialog(repo, comic, runtime.coverGeneration) { previewComic = null }
         }
         Scaffold(topBar = {
-            AppBar(title = "Atoon", navigateUp = { navigator.pop() }, actions = {
+            AppBar(title = when (searchKind) { "artist" -> "작가: $searchValue"; "tag" -> "태그: $searchValue"; else -> "Atoon" }, navigateUp = { navigator.pop() }, actions = {
                 IconButton(enabled = !busy, onClick = { fetch(true) }) { Icon(Icons.Outlined.Refresh, "새로고침") }
                 TextButton(onClick = {
-                    val url = checkNotNull(AtoonSettings.baseUrl(context).toHttpUrl().resolve("/index-korean.html")).toString()
+                    val url = AtoonSearch.url(AtoonSettings.baseUrl(context), searchKind, searchValue).toString()
                     AtoonDiagnostics.add("WebView open: $url")
                     navigator.push(WebViewScreen(url = url, initialTitle = "Atoon"))
                 }) { Text("WebView") }
@@ -201,9 +202,18 @@ internal class AtoonMainScreen : Screen() {
                                 )
                                 Column(Modifier.weight(1f).combinedClickable(onClick = { openComic(comic) })) {
                                     Text(comic.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    Text(comic.authors.joinToString(", "), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    comic.authors.forEach { author ->
+                                        Text(author, modifier = Modifier.clickable { navigator.push(AtoonMainScreen("artist", author)) }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
                                     Text(listOf(comic.language, comic.category, comic.date).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
-                                    Text(comic.tags.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                    androidx.compose.foundation.layout.FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        comic.tags.forEach { tag ->
+                                            Text(tag, modifier = Modifier.clickable { navigator.push(AtoonMainScreen("tag", tag)) }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
                                 }
                             }
                             HorizontalDivider(modifier = Modifier.padding(start = 116.dp))
