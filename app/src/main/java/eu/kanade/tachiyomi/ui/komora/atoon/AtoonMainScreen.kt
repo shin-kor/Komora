@@ -43,6 +43,11 @@ import cafe.adriel.voyager.navigator.currentOrThrow
 import coil3.compose.AsyncImage
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.util.Screen
+import eu.kanade.tachiyomi.ui.manga.MangaScreen
+import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.manga.repository.MangaRepository
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import tachiyomi.presentation.core.components.material.Scaffold
@@ -63,7 +68,28 @@ internal class AtoonMainScreen : Screen() {
         var preview by remember { mutableStateOf<AtoonComic?>(null) }
         var samples by remember { mutableStateOf(emptyList<AtoonImage>()) }
         var zoom by remember { mutableStateOf<AtoonImage?>(null) }
-        var detail by remember { mutableStateOf<AtoonComic?>(null) }
+        var opening by remember { mutableStateOf(false) }
+        fun openComic(comic: AtoonComic) {
+            if (opening) return
+            opening = true
+            scope.launch {
+                try {
+                    val repository = Injekt.get<MangaRepository>()
+                    val manga = repository.getMangaByUrlAndSourceId(comic.toonId, AtoonSource.ID)
+                        ?: repository.insertNetworkManga(listOf(Manga.create().copy(
+                            source = AtoonSource.ID,
+                            url = comic.toonId,
+                            ogTitle = comic.title,
+                            ogAuthor = comic.authors.joinToString(", "),
+                            ogGenre = comic.tags,
+                            ogThumbnailUrl = comic.coverUrl,
+                        ))).single()
+                    navigator.push(MangaScreen(manga.id))
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { error = e.message ?: "작품 열기 실패" }
+                finally { opening = false }
+            }
+        }
         val connected = AtoonRepository.provider != null
 
         fun fetch(reset: Boolean) {
@@ -108,11 +134,6 @@ internal class AtoonMainScreen : Screen() {
                 },
                 confirmButton = { TextButton(onClick = { if (zoom != null) zoom = null else preview = null }) { Text(if (zoom == null) "닫기" else "샘플 목록") } })
         }
-        detail?.let { comic ->
-            AlertDialog(onDismissRequest = { detail = null }, title = { Text(comic.title) },
-                text = { Column { Text(comic.authors.joinToString(", ")); Text(comic.tags.joinToString(", ")); Text("작품·회차 화면 연동 준비 중") } },
-                confirmButton = { TextButton(onClick = { detail = null }) { Text("닫기") } })
-        }
         error?.let { message ->
             AlertDialog(onDismissRequest = { error = null }, title = { Text("Atoon") }, text = { Text(message) },
                 confirmButton = { TextButton(onClick = { error = null }) { Text("확인") } })
@@ -142,8 +163,8 @@ internal class AtoonMainScreen : Screen() {
                         items(rows, key = { it.toonId }) { comic ->
                             Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 AsyncImage(model = comic.coverUrl, contentDescription = "표지", modifier = Modifier.width(112.dp).height(168.dp)
-                                    .combinedClickable(onClick = { detail = comic }, onLongClick = { zoom = null; preview = comic }), contentScale = ContentScale.Fit)
-                                Column(Modifier.weight(1f).combinedClickable(onClick = { detail = comic })) {
+                                    .combinedClickable(onClick = { openComic(comic) }, onLongClick = { zoom = null; preview = comic }), contentScale = ContentScale.Fit)
+                                Column(Modifier.weight(1f).combinedClickable(onClick = { openComic(comic) })) {
                                     Text(comic.title, style = MaterialTheme.typography.titleMedium)
                                     Text(comic.authors.joinToString(", "))
                                     Text(listOf(comic.language, comic.category, comic.date).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
