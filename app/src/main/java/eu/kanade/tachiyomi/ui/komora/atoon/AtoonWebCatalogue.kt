@@ -19,7 +19,7 @@ import kotlin.coroutines.resume
 internal object AtoonWebCatalogue {
     data class Result(val html: String, val url: String)
 
-    suspend fun load(url: String): Result = withContext(Dispatchers.Main) {
+    suspend fun load(url: String, detail: Boolean = false): Result = withContext(Dispatchers.Main) {
         val expected = checkNotNull(url.toHttpUrlOrNull())
         val webView = WebView(Injekt.get<Application>())
         try {
@@ -52,7 +52,8 @@ internal object AtoonWebCatalogue {
                     val current = webView.url?.toHttpUrlOrNull()
                     if (current == null || current.scheme != expected.scheme ||
                         current.host != expected.host || current.port != expected.port) continue
-                    val count = evaluate(webView, "document.querySelectorAll('.gallery-content h1 a[href]').length").toIntOrNull() ?: 0
+                    val selector = if (detail) ".gallery-preview .thumbnail-list a[href]" else ".gallery-content h1 a[href]"
+                    val count = evaluate(webView, "document.querySelectorAll('$selector').length").toIntOrNull() ?: 0
                     if (count != lastCount) {
                         AtoonDiagnostics.add("WebView rendered candidates: $count")
                         lastCount = count
@@ -63,7 +64,7 @@ internal object AtoonWebCatalogue {
                     if (count > 0 && stable >= 2) {
                         val raw = evaluate(webView, """
                             (() => {
-                                const images = document.querySelectorAll(".gallery-content .dj-img1 img");
+                                const images = document.querySelectorAll(".gallery-content .dj-img1 img, .gallery-preview img, #bigtn_img");
                                 images.forEach(img => {
                                     if (img.currentSrc && img.complete && img.naturalWidth > 0) {
                                         img.setAttribute("data-komora-current-src", img.currentSrc);
