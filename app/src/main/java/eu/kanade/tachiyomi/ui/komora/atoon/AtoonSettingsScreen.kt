@@ -51,7 +51,7 @@ internal class AtoonSettingsScreen : Screen() {
                     isError = invalid,
                 )
                 Text("저장된 주소: " + saved, style = MaterialTheme.typography.bodySmall)
-                Text("주소 설정만 저장합니다. 사이트 연동은 아직 활성화되지 않았습니다.")
+                Text("주소 변경 후 Atoon 목록을 다시 열어 주세요. 상세 열람은 준비 중입니다.")
                 Button(
                     onClick = {
                         try {
