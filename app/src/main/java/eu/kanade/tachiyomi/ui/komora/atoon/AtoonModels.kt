@@ -1,5 +1,9 @@
 package eu.kanade.tachiyomi.ui.komora.atoon
 
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import java.net.URLEncoder
+
 internal data class AtoonComic(
     val toonId: String,
     val detailUrl: String,
@@ -15,6 +19,7 @@ internal data class AtoonComic(
 internal data class AtoonQuery(
     val text: String = "",
     val filters: Map<String, String> = emptyMap(),
+    val kind: String? = null,
 )
 
 internal data class AtoonMainPage(
@@ -38,4 +43,36 @@ internal interface AtoonProvider {
     suspend fun main(query: AtoonQuery, cursor: String?): AtoonMainPage
     suspend fun detail(comic: AtoonComic, cursor: String?): AtoonDetailPage
     suspend fun image(url: String, referer: String): ByteArray
+}
+
+
+internal object AtoonSearch {
+    private fun encode(value: String): String =
+        URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+
+    fun url(base: String, kind: String?, value: String?): HttpUrl {
+        val origin = base.toHttpUrl()
+        val term = value.orEmpty().trim()
+        return when (kind) {
+            "artist" -> {
+                require(term.isNotEmpty())
+                origin.newBuilder().encodedPath("/artist/${encode(term)}-korean.html").query(null).fragment(null).build()
+            }
+            "tag" -> {
+                require(term.isNotEmpty())
+                val excluded = term.startsWith("-")
+                val raw = term.removePrefix("-").trim()
+                val prefix = when {
+                    raw.endsWith("♂") -> "female"
+                    raw.endsWith("♀") -> "male"
+                    else -> "tag"
+                }
+                val tag = raw.removeSuffix("♂").removeSuffix("♀").trim()
+                require(tag.isNotEmpty())
+                val query = (if (excluded) "-" else "") + "$prefix:$tag language:korean"
+                checkNotNull(origin.resolve("/search.html?${encode(query)}"))
+            }
+            else -> checkNotNull(origin.resolve("/index-korean.html"))
+        }
+    }
 }
