@@ -15,10 +15,15 @@ internal class AtoonCatalogueProvider(override val baseUrl: String) : AtoonProvi
     override suspend fun main(query: AtoonQuery, cursor: String?): AtoonMainPage {
         val url = cursor?.toHttpUrl() ?: origin.resolve("/index-korean.html")!!
         require(url.scheme == origin.scheme && url.host == origin.host && url.port == origin.port)
+        AtoonDiagnostics.add("GET $url (OkHttp)")
         val request = Request.Builder().url(url).build()
         return client.newCall(request).execute().use { response ->
+            AtoonDiagnostics.add("HTTP ${response.code}; final URL: ${response.request.url}; protocol: ${response.protocol}; content-type: ${response.header("Content-Type")}")
+            AtoonDiagnostics.add("User-Agent: ${response.request.header("User-Agent") ?: "(none)"}")
             check(response.isSuccessful) { "목록 조회 실패: HTTP ${response.code}" }
-            parse(checkNotNull(response.body).string(), response.request.url.toString())
+            val html = checkNotNull(response.body).string()
+            AtoonDiagnostics.add("HTML chars: ${html.length}")
+            parse(html, response.request.url.toString())
         }
     }
 
@@ -31,12 +36,19 @@ internal class AtoonCatalogueProvider(override val baseUrl: String) : AtoonProvi
     internal fun parse(html: String, pageUrl: String): AtoonMainPage {
         val doc = Jsoup.parse(html, pageUrl)
         val page = pageUrl.toHttpUrl()
+        AtoonDiagnostics.add("Document title: ${doc.title()}; gallery-content: ${doc.select(".gallery-content").size}; h1 links: ${doc.select("h1 a[href]").size}")
         val gallery = checkNotNull(doc.selectFirst(".gallery-content")) { "작품 목록 HTML을 찾을 수 없습니다." }
+        val excluded = mutableMapOf<String, Int>()
+        fun skip(reason: String): AtoonComic? {
+            excluded[reason] = (excluded[reason] ?: 0) + 1
+            return null
+        }
+        AtoonDiagnostics.add("Selector: .gallery-content > *; title: h1 a[href]; ID: numeric suffix before .html; candidates: ${gallery.children().size}")
         val comics = gallery.children().mapNotNull { card ->
-            val title = card.selectFirst("h1 a[href]") ?: return@mapNotNull null
-            val detail = title.absUrl("href").toHttpUrlOrNull() ?: return@mapNotNull null
-            if (detail.host != page.host || detail.scheme != page.scheme || detail.port != page.port) return@mapNotNull null
-            val id = Regex("-([0-9]+)[.]html$").find(detail.encodedPath)?.groupValues?.get(1) ?: return@mapNotNull null
+            val title = card.selectFirst("h1 a[href]") ?: return@mapNotNull skip("missing title link")
+            val detail = title.absUrl("href").toHttpUrlOrNull() ?: return@mapNotNull skip("invalid detail URL")
+            if (detail.host != page.host || detail.scheme != page.scheme || detail.port != page.port) return@mapNotNull skip("different origin")
+            val id = Regex("-([0-9]+)[.]html$").find(detail.encodedPath)?.groupValues?.get(1) ?: return@mapNotNull skip("ID suffix mismatch")
             fun field(label: String): String = card.select(".dj-desc tr").firstOrNull {
                 it.selectFirst("td")?.text().equals(label, ignoreCase = true)
             }?.select("td")?.getOrNull(1)?.text().orEmpty()
@@ -60,6 +72,8 @@ internal class AtoonCatalogueProvider(override val baseUrl: String) : AtoonProvi
             ?.absUrl("href")?.toHttpUrlOrNull()
             ?.takeIf { it.host == page.host && it.scheme == page.scheme && it.port == page.port }
             ?.toString()
+        AtoonDiagnostics.add("Parsed unique works: ${comics.size}; excluded: $excluded; covers: ${comics.count { it.coverUrl != null }}; next: $next")
+        comics.take(5).forEach { AtoonDiagnostics.add("Work: ${it.title}; detail: ${it.detailUrl}; cover: ${it.coverUrl}") }
         return AtoonMainPage(comics, next)
     }
 }
