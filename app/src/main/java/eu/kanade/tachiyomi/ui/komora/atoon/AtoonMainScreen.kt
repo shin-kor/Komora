@@ -128,7 +128,7 @@ internal class AtoonMainScreen : Screen() {
                                     model = cover,
                                     contentDescription = "표지",
                                     modifier = Modifier.width(112.dp).height(168.dp)
-                                        .combinedClickable(onClick = { error = "상세 페이지 연동 준비 중" }),
+                                        .combinedClickable(onClick = { navigator.push(AtoonDetailScreen(comic.toonId)) }),
                                     contentScale = ContentScale.Fit,
                                     onSuccess = { AtoonDiagnostics.add("Cover displayed: ${comic.toonId}") },
                                     onError = { state ->
@@ -138,7 +138,7 @@ internal class AtoonMainScreen : Screen() {
                                         }
                                     },
                                 )
-                                Column(Modifier.weight(1f).combinedClickable(onClick = { error = "상세 페이지 연동 준비 중" })) {
+                                Column(Modifier.weight(1f).combinedClickable(onClick = { navigator.push(AtoonDetailScreen(comic.toonId)) })) {
                                     Text(comic.title, style = MaterialTheme.typography.titleMedium)
                                     Text(comic.authors.joinToString(", "))
                                     Text(listOf(comic.language, comic.category, comic.date).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
