@@ -61,6 +61,7 @@ import eu.kanade.tachiyomi.ui.komora.KomoraDelete
 import eu.kanade.tachiyomi.ui.komora.KomoraDeleteDialog
 import eu.kanade.tachiyomi.ui.komora.KomoraErrorDialog
 import eu.kanade.tachiyomi.ui.komora.KomoraManageScreen
+import eu.kanade.tachiyomi.ui.komora.atoon.AtoonMainScreen
 import eu.kanade.tachiyomi.ui.komora.atoon.AtoonSource
 import eu.kanade.tachiyomi.ui.komora.atoon.AtoonRepository
 import eu.kanade.tachiyomi.ui.komora.atoon.AtoonComic
@@ -301,12 +302,33 @@ class MangaScreen(
 
         val atoonRepo = remember(context) { AtoonRepository.get(context) }
         var atoonComic by remember(successState.manga.id) { mutableStateOf<AtoonComic?>(null) }
+        var showAtoonAuthors by remember(successState.manga.id) { mutableStateOf(false) }
         var showAtoonPreview by remember(successState.manga.id) { mutableStateOf(false) }
         LaunchedEffect(successState.manga.id, successState.manga.source) {
             if (successState.manga.source == AtoonSource.ID) {
                 atoonComic = atoonRepo.comic(successState.manga.url)
                 atoonComic?.let { atoonRepo.prefetchPreviews(it) }
             }
+        }
+        if (showAtoonAuthors) {
+            val authors = atoonComic?.authors.orEmpty().ifEmpty { successState.manga.author.orEmpty().split(",").map(String::trim).filter(String::isNotBlank) }
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { showAtoonAuthors = false },
+                title = { androidx.compose.material3.Text("작가 선택") },
+                text = {
+                    androidx.compose.foundation.layout.Column {
+                        authors.forEach { author ->
+                            androidx.compose.material3.TextButton(onClick = {
+                                showAtoonAuthors = false
+                                navigator.push(AtoonMainScreen("artist", author))
+                            }) { androidx.compose.material3.Text(author) }
+                        }
+                    }
+                },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = { showAtoonAuthors = false }) { androidx.compose.material3.Text("닫기") }
+                },
+            )
         }
         if (showAtoonPreview) {
             atoonComic?.let { comic ->
@@ -378,7 +400,22 @@ class MangaScreen(
                     screenModel.showTrackDialog()
                 }
             },
-            onTagSearch = { scope.launch { performGenreSearch(navigator, it, screenModel.source!!) } },
+            onTagSearch = { tag ->
+                if (successState.manga.source == AtoonSource.ID) {
+                    navigator.push(AtoonMainScreen("tag", tag))
+                } else {
+                    scope.launch { performGenreSearch(navigator, tag, screenModel.source!!) }
+                }
+            },
+            directTagSearch = successState.manga.source == AtoonSource.ID,
+            onAuthorClick = if (successState.manga.source == AtoonSource.ID) ({ author ->
+                val authors = atoonComic?.authors.orEmpty().ifEmpty { author.split(",").map(String::trim).filter(String::isNotBlank) }
+                if (authors.size <= 1) {
+                    navigator.push(AtoonMainScreen("artist", authors.firstOrNull() ?: author))
+                } else {
+                    showAtoonAuthors = true
+                }
+            }) else null,
             onFilterButtonClicked = screenModel::showSettingsDialog,
             onRefresh = screenModel::fetchAllFromSource,
             onContinueReading = { continueReading(context, screenModel.getNextUnreadChapter()) },
