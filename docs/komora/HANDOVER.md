@@ -66,3 +66,6 @@
 
 ## Search history
 - Add separate history icon to 신규 회차. Retain latest 5 scans, checkpoint all parsed regular posts from each fetched page including outside-date rows, historical per-work matching statuses, error and cancellation. Details support title/URL filter, copy/open, manual recommendation to enabled existing DCtoon work, exclude recovery only on explicit manual selection. No network-free reanalysis, no main screen redesign. Notices/ads and unparseable rows are not recorded by current crawler. Existing #44 history unavailable. Automated tests paused.
+
+## Recommendation title normalization fix
+- Device history proved all four posts were fetched; stored title was 번역) 판타즈마 릴리 한글판. Strip known leading translation labels and trailing edition labels from the default search title only; retain manual aliases verbatim except whitespace/case. Shared terms for history and recommendations. Show effective default search term in settings. No renaming or URL dedup changes. New scan required; automatic tests paused.
