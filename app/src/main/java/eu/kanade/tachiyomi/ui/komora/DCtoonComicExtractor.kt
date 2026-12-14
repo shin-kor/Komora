@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.ui.komora
 
 import org.jsoup.nodes.Document
+import org.jsoup.nodes.Element
 import java.net.URI
 
 internal object DCtoonComicExtractor : ComicExtractor {
@@ -37,6 +38,9 @@ internal object DCtoonComicExtractor : ComicExtractor {
             }.distinct()
         val title = document.selectFirst(".title_subject, .tit_subject")?.text()
             ?.takeIf { it.isNotBlank() } ?: document.title()
+        val groups = seriesGroups(document)
+        val linked = groups.flatMap { it.chapters }
+        val isIndex = linked.isNotEmpty() && (Regex("링크\\s*(정리|모음)|회차\\s*정리|목차|전체\\s*모음").containsMatchIn(title) || images.isEmpty() || (chapterName(title) == null && linked.none { canonicalUrl(it.url) == canonicalUrl(sourceUrl) }))
         return ExtractedComic(
             source = source,
             sourceUrl = sourceUrl,
@@ -44,19 +48,71 @@ internal object DCtoonComicExtractor : ComicExtractor {
             title = cleanPostTitle(title),
             images = images,
             cover = images.firstOrNull(),
-            chapters = seriesChapters(document),
+            chapters = sortedComicChapters(linked),
+            seriesGroups = groups,
+            isIndex = isIndex,
+            series = groups.firstOrNull()?.title?.let(::seriesWorkTitle)?.takeIf { it.isNotBlank() },
         )
     }
-    fun seriesChapters(document: Document): List<ComicChapter> =
-        document.select(".dc_series a[href], .series_list a[href], .series_wrap a[href]")
-            .mapNotNull { link ->
-                val url = link.absUrl("href")
-                val uri = runCatching { URI(url) }.getOrNull() ?: return@mapNotNull null
-                if (uri.scheme !in listOf("http", "https") || !supports(uri.host.orEmpty())) return@mapNotNull null
-                val mobile = Regex("""/board/[^/]+/\d+/?$""").matches(uri.path)
-                val desktop = uri.path.endsWith("/board/view/") && uri.query.orEmpty().contains("no=")
-                if (!mobile && !desktop) return@mapNotNull null
-                val title = link.text().trim().ifBlank { return@mapNotNull null }
-                ComicChapter(url, title, chapterName(title) ?: title)
-            }.distinctBy { canonicalUrl(it.url) }.take(100)
+    private fun chapterLink(link: Element): ComicChapter? {
+        val url = link.absUrl("href")
+        val uri = runCatching { URI(url) }.getOrNull() ?: return null
+        if (uri.scheme !in listOf("http", "https") || uri.userInfo != null || !supports(uri.host.orEmpty().lowercase())) return null
+        val canonical = canonicalUrl(url)
+        if (!Regex("""https://m\.dcinside\.com/board/[^/]+/\d+""").matches(canonical)) return null
+        val title = link.text().trim().removePrefix("·").trim().ifBlank { return null }
+        return ComicChapter(canonical, title, chapterName(title) ?: title)
+    }
+
+    fun seriesGroups(document: Document): List<ComicSeries> {
+        val groups = mutableListOf<ComicSeries>()
+        val containers = document.select(".dc_series, .series_list, .series_wrap, .series_box, .series_content, .series_cont")
+        val headingNodes = document.getAllElements().filter { element ->
+            element.ownText().trim().startsWith("[시리즈]") && element.text().length < 300
+        }
+        if (headingNodes.isNotEmpty()) {
+            var heading: String? = null
+            var links = mutableListOf<ComicChapter>()
+            fun finish() {
+                val name = heading ?: return
+                if (links.isNotEmpty()) groups += ComicSeries("heading-" + groups.size, name, sortedComicChapters(links))
+            }
+            val allowed = containers.flatMap { it.select("a[href]") }.toSet()
+            document.getAllElements().forEach { element ->
+                if (headingNodes.any { it === element }) {
+                    finish()
+                    heading = element.text().removePrefix("[시리즈]").trim()
+                    links = mutableListOf()
+                } else if (element.tagName() == "a" && element in allowed && heading != null) {
+                    chapterLink(element)?.let { links += it }
+                }
+            }
+            finish()
+            if (groups.size == headingNodes.size) return groups
+            groups.clear()
+        }
+        val seen = mutableSetOf<String>()
+        val candidates = containers.filter { box ->
+            box.select("a[href]").any { chapterLink(it) != null } &&
+                containers.none { inner -> inner !== box && inner.parents().any { it === box } &&
+                    inner.select("a[href]").any { chapterLink(it) != null } &&
+                    inner.selectFirst(".series_title, .series_tit, .tit, .title, h3, h4, strong") != null }
+        }
+        candidates.forEach { box ->
+            val links = box.select("a[href]").mapNotNull(::chapterLink).distinctBy { it.url }
+            if (links.isEmpty() || !seen.add(links.joinToString("|") { it.url })) return@forEach
+            val heading = box.selectFirst(".series_title, .series_tit, .tit, .title, h3, h4, strong")?.text()?.trim()
+                ?.takeIf { it.isNotBlank() } ?: box.previousElementSibling()?.takeIf { it.text().startsWith("[시리즈]") }?.text()
+                ?: box.ownText().trim().takeIf { it.isNotBlank() } ?: "시리즈 " + (groups.size + 1)
+            groups += ComicSeries("series-" + groups.size, heading.removePrefix("[시리즈]").trim(), sortedComicChapters(links))
+        }
+        if (groups.isNotEmpty()) return groups.filter { group ->
+            groups.none { other -> other !== group && other.chapters.size > group.chapters.size && other.chapters.map { it.url }.containsAll(group.chapters.map { it.url }) && other.title == group.title }
+        }
+        val body = document.select(".write_div a[href], .writing_view_box a[href]").mapNotNull(::chapterLink)
+            .filter { chapterName(it.title) != null }.distinctBy { it.url }
+        return if (body.size >= 2) listOf(ComicSeries("body", "본문 회차 링크", sortedComicChapters(body))) else emptyList()
+    }
+
+    fun seriesChapters(document: Document): List<ComicChapter> = sortedComicChapters(seriesGroups(document).flatMap { it.chapters })
 }

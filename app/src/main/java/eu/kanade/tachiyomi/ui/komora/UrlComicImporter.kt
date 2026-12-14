@@ -18,14 +18,31 @@ import java.security.MessageDigest
 import kotlin.coroutines.coroutineContext
 
 internal class UrlComicImporter(private val storage: StorageManager) {
-    suspend fun analyze(rawUrl: String, expected: ComicExtractor? = null): ExtractedComic = withContext(Dispatchers.IO) {
+    suspend fun analyze(rawUrl: String, expected: ComicExtractor? = null, discoverSeries: Boolean = true): ExtractedComic = withContext(Dispatchers.IO) {
         val uri = URI(rawUrl.trim())
         require((uri.scheme == "https" || uri.scheme == "http") && uri.userInfo == null) { "HTTP(S) URL을 입력하세요." }
         val extractor = ComicExtractors.requireExtractor(uri.toString(), expected)
         val document = Jsoup.connect(uri.toString()).userAgent(USER_AGENT).timeout(30000).maxBodySize(4 * 1024 * 1024).get()
-        val comic = ComicExtractors.extract(extractor, extractor.canonicalUrl(uri.toString()), document)
+        val canonical = extractor.canonicalUrl(uri.toString())
+        var comic = ComicExtractors.extract(extractor, canonical, document)
+        if (discoverSeries && extractor == DCtoonComicExtractor && (comic.isIndex || comic.images.isEmpty() ||
+                Regex("링크\\s*(정리|모음)|회차\\s*정리|목차").containsMatchIn(comic.title))) {
+            val match = Regex("""https://m\.dcinside\.com/board/([A-Za-z0-9_-]+)/(\d+)""").matchEntire(canonical)
+            if (match != null) {
+                val desktop = "https://gall.dcinside.com/board/view/?id=" + match.groupValues[1] + "&no=" + match.groupValues[2]
+                val alternate = try {
+                    val doc = Jsoup.connect(desktop).userAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36")
+                        .timeout(15000).maxBodySize(4 * 1024 * 1024).get()
+                    ComicExtractors.extract(extractor, canonical, doc)
+                } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+                if (alternate != null && (alternate.seriesGroups.size > comic.seriesGroups.size || alternate.chapters.size > comic.chapters.size)) {
+                    comic = alternate.copy(images = comic.images.ifEmpty { alternate.images }, cover = comic.cover ?: alternate.cover,
+                        resolvedUrl = if (comic.images.isNotEmpty()) comic.resolvedUrl else alternate.resolvedUrl)
+                }
+            }
+        }
         val images = comic.images
-        require(images.isNotEmpty()) { "게시글에서 이미지를 찾지 못했습니다." }
+        require(images.isNotEmpty() || (discoverSeries && comic.chapters.isNotEmpty())) { "게시글에서 이미지 또는 회차 목록을 찾지 못했습니다." }
         require(images.size <= 200) { "한 게시글당 최대 200개 이미지를 지원합니다." }
         comic
     }
@@ -67,10 +84,11 @@ internal class UrlComicImporter(private val storage: StorageManager) {
         require(
             legacyUrl != comic.sourceUrl &&
                 priorUrls.none { runCatching { ComicExtractors.storedOriginIdentity(it) }.getOrNull() == comic.sourceUrl } &&
-                manga.findFile(marker) == null &&
-                manga.findFile(safeChapter) == null,
+                manga.findFile(marker) == null,
         ) { "이미 저장된 회차입니다." }
-        val chapter = manga.createDirectory(safeChapter) ?: error("회차 폴더 생성 실패")
+        val folderName = if (manga.findFile(safeChapter) == null) safeChapter else "$safeChapter [$key]"
+        require(manga.findFile(folderName) == null) { "이미 저장된 회차입니다." }
+        val chapter = manga.createDirectory(folderName) ?: error("회차 폴더 생성 실패")
         try {
             var total = 0L
             onProgress(0, images.size)
@@ -115,6 +133,17 @@ internal class UrlComicImporter(private val storage: StorageManager) {
             throw e
         }
         name
+    }
+
+    suspend fun saveIndexCover(work: String, imageUrl: String, referrer: String) = withContext(Dispatchers.IO) {
+        require(ComicExtractors.requireExtractor(referrer) == DCtoonComicExtractor)
+        require(DCtoonComicExtractor.acceptsImage(imageUrl))
+        val folder = storage.getLocalSourceDirectory()?.findFile(work)?.takeIf { it.isDirectory } ?: return@withContext
+        if (folder.listFiles().orEmpty().any { it.name.orEmpty().substringBeforeLast('.').equals("cover", true) }) return@withContext
+        val bytes = fetchImage(imageUrl, referrer)
+        val extension = detectImageExtension(bytes) ?: return@withContext
+        val file = folder.createFile("cover." + extension) ?: return@withContext
+        try { file.openOutputStream().use { it.write(bytes) } } catch (e: Exception) { file.delete(); throw e }
     }
 
     suspend fun findImportedWork(comic: ExtractedComic, title: String): String? {

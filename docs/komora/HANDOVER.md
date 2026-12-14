@@ -48,3 +48,6 @@
 
 ## CI testing temporarily paused
 - User decision (2026-12-14): pause automated unit tests and emulator smoke tests to reduce CI time; preserve existing test sources/scripts for later resumption. Keep compile, formatting, APK application ID/label validation, fixed signing verification, and ARM64 APK release. Publishing now depends on successful build only. Do not report automated tests as passed for builds under this policy. Resume tests only when requested. Real-device functionality remains unverified unless separately tested.
+
+## DCtoon multi-series / index posts
+- User-selectable series, index excluded from chapters; optional representative cover for new works; missing and overlapping number warnings; canonical URL dedup and numeric sorting. Same chapter label with different URL has separate suffixed folder. Index without images allowed. Desktop fallback on index analysis; mobile markup not verified. Automated tests and Atoon paused.

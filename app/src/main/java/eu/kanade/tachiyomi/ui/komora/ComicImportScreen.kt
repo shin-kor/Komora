@@ -63,6 +63,8 @@ internal class ComicImportScreen(private val initialTarget: String? = null, priv
         var title by remember { mutableStateOf(initialTitle.orEmpty()) }
         var chapters by remember { mutableStateOf<List<ComicChapter>>(emptyList()) }
         var chosen by remember { mutableStateOf<Set<String>>(emptySet()) }
+        var chosenSeries by remember { mutableStateOf<Set<String>>(emptySet()) }
+        var groups by remember { mutableStateOf<List<ComicSeries>>(emptyList()) }
         var works by remember { mutableStateOf<List<String>>(emptyList()) }
         var target by remember { mutableStateOf(initialTarget) }
         var showWorks by remember { mutableStateOf(false) }
@@ -159,8 +161,15 @@ internal class ComicImportScreen(private val initialTarget: String? = null, priv
                             job = scope.launch {
                                 try {
                                     val result = importer.analyze(url, if (initialTarget == null) DCtoonComicExtractor else null)
-                                    title = initialTitle ?: if (result.chapters.isEmpty()) result.title else seriesTitle(result.title)
-                                    chapters = if (result.chapters.isEmpty()) emptyList() else (result.chapters + ComicChapter(result.sourceUrl, result.title, chapterName(result.title) ?: result.title)).distinctBy { ComicExtractors.canonicalUrl(it.url) }
+                                    title = initialTitle ?: if (result.chapters.isEmpty()) result.title else result.series?.takeUnless { it.startsWith("시리즈 ") || it == "본문 회차 링크" } ?: seriesWorkTitle(result.title)
+                                    groups = result.seriesGroups
+                                    if (groups.isNotEmpty() && !result.isIndex && groups.none { group -> group.chapters.any { it.url == result.sourceUrl } }) {
+                                        groups = groups.mapIndexed { index, group ->
+                                            if (index == 0) group.copy(chapters = sortedComicChapters(group.chapters + ComicChapter(result.sourceUrl, result.title, chapterName(result.title) ?: result.title))) else group
+                                        }
+                                    }
+                                    chosenSeries = groups.map { it.id }.toSet()
+                                    chapters = sortedComicChapters(groups.flatMap { it.chapters })
                                     chosen = chapters.map { it.url }.toSet()
                                     works = importer.works()
                                     target = initialTarget
@@ -210,7 +219,8 @@ internal class ComicImportScreen(private val initialTarget: String? = null, priv
                             )
                         }
                         Text(stringResource(KMR.strings.komora_source) + ": " + DCtoonSource.NAME)
-                        Text(stringResource(KMR.strings.komora_images) + ": " + selected.size + " / " + result.images.size)
+                        if (result.isIndex) Text("목차 게시글 · 회차 제외 / 대표 표지 사용")
+                        else Text(stringResource(KMR.strings.komora_images) + ": " + selected.size + " / " + result.images.size)
                         OutlinedTextField(
                             value = title,
                             onValueChange = { title = it },
@@ -219,7 +229,7 @@ internal class ComicImportScreen(private val initialTarget: String? = null, priv
                             enabled = !busy && initialTarget == null,
                             singleLine = true,
                         )
-                        Row {
+                        if (!result.isIndex) Row {
                             TextButton(enabled = !busy, onClick = { selected = result.images.toSet() }) {
                                 Text(stringResource(KMR.strings.komora_select_all))
                             }
@@ -236,25 +246,50 @@ internal class ComicImportScreen(private val initialTarget: String? = null, priv
                                 TextButton(onClick = { target = work; showWorks = false }) { Text(work) }
                             }
                         }
+                        if (groups.isNotEmpty()) {
+                            fun selectGroups(ids: Set<String>) {
+                                val previous = chapters.associateBy { it.url }
+                                chosenSeries = ids
+                                chapters = sortedComicChapters(groups.filter { it.id in ids }.flatMap { it.chapters }).map { previous[it.url] ?: it }
+                                chosen = chapters.map { it.url }.toSet()
+                            }
+                            Text("시리즈 선택", style = MaterialTheme.typography.titleMedium)
+                            Row {
+                                TextButton(onClick = { selectGroups(groups.map { it.id }.toSet()) }) { Text("전체 시리즈 선택") }
+                                TextButton(onClick = { selectGroups(emptySet()) }) { Text("전체 해제") }
+                            }
+                            groups.forEach { group ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Checkbox(checked = group.id in chosenSeries, onCheckedChange = { checked ->
+                                        selectGroups(if (checked) chosenSeries + group.id else chosenSeries - group.id)
+                                    })
+                                    Text(group.title + " (" + group.chapters.size + "개)", Modifier.weight(1f))
+                                }
+                            }
+                            chapterWarnings(chapters.filter { it.url in chosen }).forEach { warning ->
+                                Text(warning, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
                         if (chapters.isNotEmpty()) {
-                            Text("시리즈: ${chosen.size} / ${chapters.size}")
+                            Text("회차: " + chosen.size + " / " + chapters.size)
                             Row {
                                 TextButton(enabled = !busy, onClick = { chosen = chapters.map { it.url }.toSet() }) { Text("전체 회차 선택") }
                                 TextButton(enabled = !busy, onClick = { chosen = emptySet() }) { Text("전체 해제") }
                             }
                         }
                         Button(
-                            enabled = !busy && title.isNotBlank() && (if (chapters.isEmpty()) selected.isNotEmpty() else chosen.isNotEmpty()),
+                            enabled = !busy && title.isNotBlank() && (if (groups.isEmpty()) !result.isIndex && selected.isNotEmpty() else chosen.isNotEmpty()),
                             onClick = {
                                 try {
-                                    val entries = if (chapters.isEmpty()) {
+                                    val entries = if (groups.isEmpty()) {
                                         listOf(ImportEntry(result.sourceUrl, chapterName(result.title) ?: "Chapter 1", selected.toList()))
                                     } else {
                                         chapters.filter { it.url in chosen }.map { entry ->
                                             ImportEntry(entry.url, entry.name, selected.toList().takeIf { ComicExtractors.canonicalUrl(entry.url) == result.sourceUrl })
                                         }
                                     }
-                                    KomoraDownloadWorker.enqueue(context, entries, title, target, group = true, parallelism = parallelism)
+                                    KomoraDownloadWorker.enqueue(context, entries, title, target, group = true, parallelism = parallelism,
+                                        coverUrl = result.cover.takeIf { result.isIndex }, coverReferrer = result.resolvedUrl.takeIf { result.isIndex })
                                     queued = "$title · ${entries.size}개 회차를 대기열에 추가했습니다."
                                     comic = null
                                 } catch (e: Exception) {
@@ -280,8 +315,8 @@ internal class ComicImportScreen(private val initialTarget: String? = null, priv
                             )
                         }
                     }
-                    item { TextButton(onClick = { showPages = !showPages }) { Text(if (showPages) "이미지 목록 접기" else "현재 게시글 이미지 펼치기 (${result.images.size})") } }
-                    if (showPages) itemsIndexed(result.images, key = { _, image -> image }) { index, image ->
+                    if (!result.isIndex) item { TextButton(onClick = { showPages = !showPages }) { Text(if (showPages) "이미지 목록 접기" else "현재 게시글 이미지 펼치기 (${result.images.size})") } }
+                    if (!result.isIndex && showPages) itemsIndexed(result.images, key = { _, image -> image }) { index, image ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(
                                 checked = image in selected,

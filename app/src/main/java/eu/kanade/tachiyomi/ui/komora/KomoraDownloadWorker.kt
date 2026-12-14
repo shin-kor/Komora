@@ -73,7 +73,8 @@ class KomoraDownloadWorker(context: Context, params: WorkerParameters) : Corouti
                 while (current < total) {
                     val entry = entries.getJSONObject(current)
                     val url = entry.getString("url")
-                    val comic = importer.analyze(url)
+                    val comic = importer.analyze(url, discoverSeries = false)
+                    require(!comic.isIndex) { "목차 게시글은 분석 화면에서 회차를 선택하세요." }
                     val name = entry.optString("name").ifBlank { chapterName(comic.title) ?: "Chapter 1" }
                     val workTitle = title.ifBlank { comic.title }
                     val pages = entry.optJSONArray("images")?.let { array ->
@@ -90,6 +91,15 @@ class KomoraDownloadWorker(context: Context, params: WorkerParameters) : Corouti
                         pageTotal = count
                         setProgressAsync(workDataOf("done" to current, "total" to total, "status" to status, "pageDone" to done, "pageTotal" to count))
                         setForegroundAsync(foreground())
+                    }
+                    if (current == 0 && existing == null) {
+                        val coverUrl = data.optString("coverUrl")
+                        val coverReferrer = data.optString("coverReferrer")
+                        if (coverUrl.isNotBlank() && coverReferrer.isNotBlank()) {
+                            try { importer.saveIndexCover(saved, coverUrl, coverReferrer) }
+                            catch (e: CancellationException) { throw e }
+                            catch (_: Exception) { /* Optional cover must not fail a chapter. */ }
+                        }
                     }
                     KomoraLibrary.register(saved, workTitle)
                     if (group) target = saved
@@ -131,6 +141,8 @@ class KomoraDownloadWorker(context: Context, params: WorkerParameters) : Corouti
             target: String? = null,
             group: Boolean = target != null,
             parallelism: Int = 3,
+            coverUrl: String? = null,
+            coverReferrer: String? = null,
         ) {
             require(entries.isNotEmpty())
             val job = UUID.randomUUID().toString()
@@ -141,7 +153,7 @@ class KomoraDownloadWorker(context: Context, params: WorkerParameters) : Corouti
                 array.put(item)
             }
             write(File(folder(context), "$job.json"), JSONObject().put("entries", array).put("title", title)
-                .put("target", target.orEmpty()).put("group", group).put("parallelism", parallelism.coerceIn(1, 5)).put("next", 0))
+                .put("target", target.orEmpty()).put("group", group).put("parallelism", parallelism.coerceIn(1, 5)).put("next", 0).put("coverUrl", coverUrl.orEmpty()).put("coverReferrer", coverReferrer.orEmpty()))
             resume(context, job)
         }
 

@@ -16,6 +16,8 @@ internal data class ExtractedComic(
     val description: String? = null,
     val publishedDate: String? = null,
     val chapters: List<ComicChapter> = emptyList(),
+    val seriesGroups: List<ComicSeries> = emptyList(),
+    val isIndex: Boolean = false,
 )
 
 internal interface ComicExtractor {
@@ -77,11 +79,42 @@ internal data class ComicChapter(val url: String, val title: String, val name: S
 
 internal fun cleanPostTitle(title: String): String = title.replace(Regex("""\s+-\s+[^\r\n]+\s*갤러리\s*$"""), "").trim()
 
+internal data class ComicSeries(val id: String, val title: String, val chapters: List<ComicChapter>)
+
+private fun stripComment(title: String) = cleanPostTitle(title).replace(Regex("""\s*(?:\([^()]*\)|\[[^\[\]]*\])\s*$"""), "").trim()
+
 internal fun chapterName(title: String): String? =
-    Regex("""(?:^|\s)(\d+(?:\s*[~–-]\s*\d+)?)(?:\s*(?:화|편|회))?\s*$""")
-        .find(cleanPostTitle(title))?.groupValues?.get(1)?.replace(" ", "")
+    Regex("""(?:^|[^\d])(\d+(?:\s*[~,，–-]\s*\d+)*)(?:\s*(?:화|편|회))?\s*$""")
+        .find(stripComment(title))?.groupValues?.get(1)?.replace(Regex("""\s+"""), "")?.replace(Regex("""[,，–-]"""), "~")
 
 internal fun seriesTitle(title: String): String =
     chapterName(title)?.let {
-        cleanPostTitle(title).replace(Regex("""\s*\d+(?:\s*[~–-]\s*\d+)?(?:\s*(?:화|편|회))?\s*$"""), "").trim()
-    }?.ifBlank { title } ?: title
+        stripComment(title).replace(Regex("""\s*\d+(?:\s*[~,，–-]\s*\d+)*(?:\s*(?:화|편|회))?\s*$"""), "").trim()
+    }?.ifBlank { title } ?: cleanPostTitle(title)
+
+internal fun seriesWorkTitle(title: String): String = seriesTitle(
+    title.removePrefix("[시리즈]").trim().replace(Regex("""\s+\d+\s*[~–-]\s*$"""), ""),
+).replace(Regex("""\s*(?:링크\s*정리|회차\s*정리|목차|링크\s*모음)\s*$"""), "").trim()
+
+internal fun sortedComicChapters(chapters: List<ComicChapter>): List<ComicChapter> =
+    chapters.distinctBy { ComicExtractors.canonicalUrl(it.url) }
+        .sortedBy { Regex("""^\d+""").find(it.name)?.value?.toIntOrNull() ?: Int.MAX_VALUE }
+
+internal fun chapterWarnings(chapters: List<ComicChapter>): List<String> {
+    val counts = sortedMapOf<Int, Int>()
+    chapters.forEach { chapter ->
+        val nums = chapterName(chapter.name)?.split("~")?.mapNotNull { it.toIntOrNull() }.orEmpty()
+        if (nums.isEmpty()) return@forEach
+        val start = nums.first()
+        val end = nums.last()
+        if (start < 0 || end < start || end > 10000 || end - start > 1000) return@forEach
+        for (number in start..end) counts[number] = (counts[number] ?: 0) + 1
+    }
+    if (counts.isEmpty()) return emptyList()
+    val missing = (counts.firstKey()..counts.lastKey()).filter { it !in counts }
+    val overlap = counts.filterValues { it > 1 }.keys
+    return listOfNotNull(
+        missing.takeIf { it.isNotEmpty() }?.let { "누락 회차 번호: " + it.take(40).joinToString(", ") },
+        overlap.takeIf { it.isNotEmpty() }?.let { "겹치는 회차 번호: " + it.take(40).joinToString(", ") },
+    )
+}
