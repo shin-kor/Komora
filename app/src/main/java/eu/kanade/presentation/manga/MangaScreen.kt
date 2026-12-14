@@ -167,6 +167,8 @@ fun MangaScreen(
     // For cover dialog
     onCoverClicked: () -> Unit,
     onCoverLongClicked: (() -> Unit)? = null,
+    onAuthorClick: ((String) -> Unit)? = null,
+    directTagSearch: Boolean = false,
 
     // For top action menu
     onShareClicked: (() -> Unit)?,
@@ -248,6 +250,8 @@ fun MangaScreen(
             onSearch = onSearch,
             onCoverClicked = onCoverClicked,
             onCoverLongClicked = onCoverLongClicked,
+            onAuthorClick = onAuthorClick,
+            directTagSearch = directTagSearch,
             onShareClicked = onShareClicked,
             onDownloadActionClicked = onDownloadActionClicked,
             onEditCategoryClicked = onEditCategoryClicked,
@@ -313,6 +317,8 @@ fun MangaScreen(
             onSearch = onSearch,
             onCoverClicked = onCoverClicked,
             onCoverLongClicked = onCoverLongClicked,
+            onAuthorClick = onAuthorClick,
+            directTagSearch = directTagSearch,
             onShareClicked = onShareClicked,
             onDownloadActionClicked = onDownloadActionClicked,
             onEditCategoryClicked = onEditCategoryClicked,
@@ -386,6 +392,8 @@ private fun MangaScreenSmallImpl(
     // For cover dialog
     onCoverClicked: () -> Unit,
     onCoverLongClicked: (() -> Unit)? = null,
+    onAuthorClick: ((String) -> Unit)? = null,
+    directTagSearch: Boolean = false,
 
     // For top action menu
     onShareClicked: (() -> Unit)?,
@@ -645,6 +653,7 @@ private fun MangaScreenSmallImpl(
                             // KMK <--
                             onCoverClick = onCoverClicked,
                             onCoverLongClick = onCoverLongClicked,
+                            onAuthorClick = onAuthorClick,
                             doSearch = onSearch,
                             // KMK -->
                             librarySearch = librarySearch,
@@ -704,6 +713,7 @@ private fun MangaScreenSmallImpl(
                             defaultExpandState = state.isFromSource && !state.manga.favorite,
                             description = state.manga.description,
                             tagsProvider = { state.manga.genre },
+                            directTagSearch = directTagSearch,
                             notes = state.manga.notes,
                             onTagSearch = onTagSearch,
                             onCopyTagToClipboard = onCopyTagToClipboard,
@@ -857,6 +867,8 @@ private fun MangaScreenLargeImpl(
     // For cover dialog
     onCoverClicked: () -> Unit,
     onCoverLongClicked: (() -> Unit)? = null,
+    onAuthorClick: ((String) -> Unit)? = null,
+    directTagSearch: Boolean = false,
 
     // For top action menu
     onShareClicked: (() -> Unit)?,
@@ -1108,6 +1120,7 @@ private fun MangaScreenLargeImpl(
                             // KMK <--
                             onCoverClick = onCoverClicked,
                             onCoverLongClick = onCoverLongClicked,
+                            onAuthorClick = onAuthorClick,
                             doSearch = onSearch,
                             // KMK -->
                             librarySearch = librarySearch,
@@ -1147,6 +1160,7 @@ private fun MangaScreenLargeImpl(
                             defaultExpandState = true,
                             description = state.manga.description,
                             tagsProvider = { state.manga.genre },
+                            directTagSearch = directTagSearch,
                             notes = state.manga.notes,
                             onTagSearch = onTagSearch,
                             onCopyTagToClipboard = onCopyTagToClipboard,
