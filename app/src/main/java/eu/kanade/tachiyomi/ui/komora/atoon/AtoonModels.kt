@@ -63,14 +63,19 @@ internal object AtoonSearch {
                 val excluded = term.startsWith("-")
                 val raw = term.removePrefix("-").trim()
                 val prefix = when {
-                    raw.endsWith("♂") -> "female"
-                    raw.endsWith("♀") -> "male"
+                    raw.endsWith("♂") -> "male"
+                    raw.endsWith("♀") -> "female"
                     else -> "tag"
                 }
                 val tag = raw.removeSuffix("♂").removeSuffix("♀").trim()
                 require(tag.isNotEmpty())
-                val query = (if (excluded) "-" else "") + "$prefix:$tag language:korean"
-                checkNotNull(origin.resolve("/search.html?${encode(query)}"))
+                if (excluded) {
+                    val query = "-$prefix:$tag language:korean"
+                    checkNotNull(origin.resolve("/search.html?${encode(query)}"))
+                } else {
+                    val segment = if (prefix == "tag") encode(tag) else "$prefix:${encode(tag)}"
+                    origin.newBuilder().encodedPath("/tag/$segment-korean.html").query(null).fragment(null).build()
+                }
             }
             else -> checkNotNull(origin.resolve("/index-korean.html"))
         }
