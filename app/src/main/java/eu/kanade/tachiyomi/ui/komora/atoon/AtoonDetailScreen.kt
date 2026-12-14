@@ -1,0 +1,127 @@
+package eu.kanade.tachiyomi.ui.komora.atoon
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import cafe.adriel.voyager.navigator.LocalNavigator
+import cafe.adriel.voyager.navigator.currentOrThrow
+import coil3.compose.AsyncImage
+import eu.kanade.presentation.components.AppBar
+import eu.kanade.presentation.util.Screen
+import eu.kanade.tachiyomi.ui.webview.WebViewScreen
+import kotlinx.coroutines.CancellationException
+import java.io.File
+import tachiyomi.presentation.core.components.material.Scaffold
+
+internal class AtoonDetailScreen(private val comicId: String) : Screen() {
+    @Composable
+    override fun Content() {
+        val context = LocalContext.current
+        val navigator = LocalNavigator.currentOrThrow
+        val repo = remember { AtoonRepository.get(context) }
+        var detail by remember { mutableStateOf<AtoonWorkDetail?>(null) }
+        var original by remember { mutableStateOf<AtoonComic?>(null) }
+        var failure by remember { mutableStateOf<String?>(null) }
+        var loading by remember { mutableStateOf(true) }
+        var generation by remember { mutableStateOf(0) }
+        LaunchedEffect(comicId, generation) {
+            loading = true
+            failure = null
+            try {
+                val comic = checkNotNull(repo.comic(comicId)) { "작품 정보를 찾을 수 없습니다." }
+                original = comic
+                detail = AtoonDetailLoader.load(comic)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failure = e.message ?: "상세 조회 실패"
+                AtoonDiagnostics.add("Detail failure: ${e.javaClass.simpleName}: ${e.message}")
+            } finally {
+                loading = false
+            }
+        }
+        Scaffold(topBar = {
+            AppBar(title = "작품 상세", navigateUp = { navigator.pop() }, actions = {
+                TextButton(onClick = { generation++ }, enabled = !loading) { Text("새로고침") }
+                TextButton(onClick = { navigator.push(AtoonLogScreen()) }) { Text("로그") }
+            })
+        }) { padding ->
+            LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                val info = detail
+                val comic = info?.comic ?: original
+                if (comic != null) {
+                    item {
+                        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                            CachedDetailImage(repo, comic, comic.coverUrl, "cover", Modifier.width(112.dp).height(168.dp), generation)
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(comic.title, style = MaterialTheme.typography.titleLarge)
+                                Text(comic.authors.joinToString(", "))
+                                Text(listOf(comic.category, comic.language).filter { it.isNotBlank() }.joinToString(" · "))
+                                Text(comic.date, style = MaterialTheme.typography.bodySmall)
+                                if (!info?.series.isNullOrBlank()) Text("시리즈: ${info?.series}")
+                                if (!info?.group.isNullOrBlank() && info?.group != "N/A") Text("그룹: ${info?.group}")
+                            }
+                        }
+                    }
+                    item {
+                        Text("태그", style = MaterialTheme.typography.titleMedium)
+                        Text(comic.tags.joinToString(" · ").ifBlank { "없음" })
+                        if (!info?.characters.isNullOrEmpty()) Text("캐릭터: ${info?.characters?.joinToString(", ")}")
+                    }
+                    item {
+                        OutlinedButton(onClick = {
+                            navigator.push(WebViewScreen(url = comic.detailUrl, initialTitle = comic.title))
+                        }) { Text("원본 상세 화면") }
+                    }
+                }
+                if (loading) item { CircularProgressIndicator() }
+                failure?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
+                if (info != null && comic != null) {
+                    val samples = info.previews.take(3)
+                    item {
+                        HorizontalDivider()
+                        Text("미리보기 (${info.previews.size}개 썸네일 중 ${samples.size}개)", style = MaterialTheme.typography.titleMedium)
+                    }
+                    items(samples, key = { it.index }) { page ->
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                            CachedDetailImage(repo, comic, page.url, "sample", Modifier.fillMaxWidth().height(240.dp), generation)
+                            Text("${page.index + 1} 페이지")
+                        }
+                    }
+                    if (samples.isEmpty()) item { Text("미리보기 없음") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CachedDetailImage(
+    repo: AtoonRepository,
+    comic: AtoonComic,
+    url: String?,
+    kind: String,
+    modifier: Modifier,
+    generation: Int,
+) {
+    val file by produceState<File?>(null, comic.toonId, url, generation) {
+        value = null
+        if (url != null) {
+            try {
+                value = repo.cachedImage(comic, url, kind, emptySet())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AtoonDiagnostics.add("Detail image failure: $kind; ${e.message}")
+            }
+        }
+    }
+    AsyncImage(model = file, contentDescription = if (kind == "cover") "표지" else "미리보기", modifier = modifier, contentScale = ContentScale.Fit)
+}
