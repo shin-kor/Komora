@@ -125,6 +125,18 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
         LaunchedEffect(Unit) {
             if (runtime.rows.isEmpty() || runtime.loadedBase != AtoonSettings.baseUrl(context)) fetch(true)
         }
+        LaunchedEffect(runtime.rows, runtime.coverGeneration) {
+            for (comic in runtime.rows) {
+                try {
+                    comic.coverUrl?.let { repo.cachedImage(comic, it, "cover", emptySet()) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    AtoonDiagnostics.add("Cover prefetch failed: ${comic.toonId}; ${e.message}")
+                }
+                repo.prefetchPreviews(comic)
+            }
+        }
         LaunchedEffect(state) {
             snapshotFlow { state.firstVisibleItemIndex to state.firstVisibleItemScrollOffset }.collect { (index, offset) ->
                 savedIndex = index
@@ -160,9 +172,6 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
             Column(Modifier.fillMaxSize().padding(padding)) {
                     LazyColumn(state = state, modifier = Modifier.weight(1f)) {
                         items(runtime.rows, key = { it.toonId }) { comic ->
-                            LaunchedEffect(comic.toonId, runtime.coverGeneration) {
-                                repo.prefetchPreviews(comic)
-                            }
                             Row(
                                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
