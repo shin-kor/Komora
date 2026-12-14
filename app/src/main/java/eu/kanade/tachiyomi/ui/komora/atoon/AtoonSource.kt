@@ -36,7 +36,7 @@ internal object AtoonSource : HttpSource() {
     override val id = ID
     override val name = "Atoon"
     override val lang = "all"
-    override val baseUrl: String get() = AtoonRepository.provider?.baseUrl.orEmpty()
+    override val baseUrl: String get() = AtoonSettings.baseUrl(Injekt.get<Application>())
     override val supportsLatest = false
     override val disableRelatedMangas = true
     private fun repository() = AtoonRepository.get(Injekt.get<Application>())
@@ -50,7 +50,7 @@ internal object AtoonSource : HttpSource() {
         val updated = if (fetchDetails) comic.toManga() else manga
         val list = if (fetchChapters) listOf(SChapter.create().apply {
             url = comic.toonId
-            name = comic.title
+            name = "1화"
             chapter_number = 1f
         }) else chapters
         return SMangaUpdate(updated, list)
@@ -59,8 +59,8 @@ internal object AtoonSource : HttpSource() {
     override suspend fun getPageList(chapter: SChapter): List<Page> {
         AtoonDiagnostics.add("Reader getPageList: ${chapter.url}")
         return try {
-            val comic = checkNotNull(repository().comic(chapter.url)) { "Atoon 작품 정보 없음" }
-            AtoonReaderPages.pages(comic)
+            val comic = repository().comic(chapter.url)
+            if (comic != null) AtoonReaderPages.pages(comic) else AtoonReaderPages.pagesFromId(chapter.url)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -97,7 +97,7 @@ internal object AtoonSource : HttpSource() {
                 .build(),
         )
 
-    override fun getMangaUrl(manga: SManga): String = baseUrl
+    override fun getMangaUrl(manga: SManga): String = AtoonReaderPages.readerUrl(manga.url).toString()
     override fun getChapterUrl(chapter: SChapter): String = AtoonReaderPages.readerUrl(chapter.url).toString()
 }
 
@@ -133,6 +133,11 @@ internal object AtoonReaderPages {
         val reader = readerUrl(comic.toonId)
         val detail = checkNotNull(comic.detailUrl.toHttpUrlOrNull())
         require(sameOrigin(reader, detail))
+        return pagesFromId(comic.toonId)
+    }
+
+    suspend fun pagesFromId(comicId: String): List<Page> {
+        val reader = readerUrl(comicId)
         val numbers = render(reader, "page list") { webView ->
             val raw = evaluate(webView, """
                 (() => {
@@ -147,7 +152,7 @@ internal object AtoonReaderPages {
             if (value.isNullOrBlank()) null else value.split(',').mapNotNull { it.toIntOrNull() }
                 .takeIf { it.isNotEmpty() && it.size <= 5000 && it == (1..it.size).toList() }
         }
-        AtoonDiagnostics.add("Reader page list: ${numbers.size}; work: ${comic.toonId}")
+        AtoonDiagnostics.add("Reader page list: ${numbers.size}; work: $comicId")
         return numbers.map { number ->
             Page(number - 1, reader.newBuilder().fragment(number.toString()).build().toString())
         }
