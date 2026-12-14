@@ -38,9 +38,10 @@ internal class AtoonCacheScreen : Screen() {
                 listOf("cover" to "표지", "sample" to "샘플", "reader" to "온라인 읽기").forEach { (kind, label) ->
                     val group = rows.filter { it.kind == kind }
                     Text(label + ": " + group.size + "장 · " + group.sumOf { it.bytes } / (1024 * 1024) + " MB")
+                    TextButton(onClick = { scope.launch { repo.clear(kind, emptySet()); rows = repo.stats() } }) { Text("$label 캐시 삭제 (비서재)") }
                 }
-                Text("서재 보호 및 캐시 삭제 UI는 서재 연동 후 활성화됩니다.")
-                if (AtoonRepository.provider == null) {
+                Text("서재 작품의 표지와 미리보기는 보호됩니다.")
+                run {
                     listOf(1L, 2L, 5L, 10L).forEach { gb ->
                         TextButton(onClick = { scope.launch { repo.setLimit(gb * 1024 * 1024 * 1024, emptySet()); limit = repo.limitBytes(); rows = repo.stats() } }) { Text(gb.toString() + " GB 설정") }
                     }
