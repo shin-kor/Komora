@@ -64,19 +64,6 @@ internal object DCtoonRecommendations {
 
     fun today(): LocalDate = LocalDate.now(zone)
     fun normalize(value: String): String = value.filterNot { it.isWhitespace() || Character.isSpaceChar(it) }.lowercase()
-    // Remove only known publication decorations from the stored title.
-    // Do not shorten arbitrary words or infer aliases.
-    fun searchTitle(value: String): String {
-        val compact = normalize(value)
-        return compact
-            .replace(Regex("""^(?:번역[)）:：]|[\[【(（]번역[\]】)）]|번역[-–—])+"""), "")
-            .replace(Regex("""(?:한글판|한국어판|번역판)$"""), "")
-            .ifBlank { compact }
-    }
-
-    private fun searchTerms(work: DCtoonSearchWork): List<String> =
-        (listOf(searchTitle(work.title)) + work.aliases.map(::normalize)).filter { it.isNotBlank() }.distinct()
-
     fun enabled(context: Context, id: Long): Boolean = prefs(context).getBoolean("enabled_" + id, true)
     fun aliases(context: Context, id: Long): List<String> {
         val array = JSONArray(prefs(context).getString("aliases_" + id, "[]") ?: "[]")
@@ -234,8 +221,8 @@ internal object DCtoonRecommendations {
             history = DCtoonSearchHistory.begin(context, from)
             reconcile(context)
             val allWorks = works(context)
-            val allTerms = allWorks.associateWith(::searchTerms)
-            val terms = allTerms.filterKeys { it.enabled }
+            val works = allWorks.filter { it.enabled }
+            val terms = works.associateWith { work -> (listOf(work.title) + work.aliases).map(::normalize).filter { it.isNotBlank() }.distinct() }
             val visited = mutableSetOf<String>()
             var added = 0
             var complete = false
@@ -251,7 +238,7 @@ internal object DCtoonRecommendations {
                 val snapshot = posts.map { post ->
                     val normalized = normalize(post.title)
                     val matched = allWorks.filter { work ->
-                        allTerms.getValue(work).any { normalized.contains(it) }
+                        (listOf(work.title) + work.aliases).map(::normalize).any { it.isNotBlank() && normalized.contains(it) }
                     }
                     val downloaded = allWorks.filter { post.url in it.origins }
                     val relevant = (matched + downloaded).distinctBy { it.id }

@@ -56,15 +56,12 @@ internal class DCtoonRecommendationSettingsScreen(private val onlyId: Long? = nu
         error?.let { KomoraErrorDialog(it) { error = null } }
         Scaffold(topBar = { AppBar(title = "작품별 탐색 설정", navigateUp = { navigator.pop() }) }) { padding ->
             LazyColumn(Modifier.fillMaxSize().padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                item { Text("작품 제목은 기본 검색어입니다. 공백과 정해진 번역 표시를 정리해 비교합니다. 추가 별칭은 직접 등록하세요.") }
+                item { Text("작품 제목은 기본 검색어입니다. 공백을 제거해 비교합니다. 추가 별칭은 직접 등록하세요.") }
                 items(works, key = { it.id }) { work ->
                     var input by remember(work.id) { mutableStateOf("") }
                     Column {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(work.title)
-                                Text("기본 검색어: " + DCtoonRecommendations.searchTitle(work.title))
-                            }
+                            Text(work.title, Modifier.weight(1f))
                             Switch(checked = work.enabled, onCheckedChange = { update(work.copy(enabled = it)) })
                         }
                         if (work.aliases.isEmpty()) Text("등록된 별칭 없음")
