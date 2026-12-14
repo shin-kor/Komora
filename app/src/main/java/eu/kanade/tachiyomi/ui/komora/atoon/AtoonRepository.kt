@@ -91,7 +91,7 @@ internal class AtoonRepository private constructor(private val context: Context)
     suspend fun previewSamples(detail: AtoonWorkDetail): List<AtoonImage> = withContext(Dispatchers.IO) {
         val available = detail.previews.filter { it.index > 0 }.distinctBy { it.index }
         available.shuffled(kotlin.random.Random(detail.comic.toonId.hashCode()))
-            .take(10).sortedBy { it.index }
+            .take(5).sortedBy { it.index }
     }
 
     suspend fun prefetchPreviews(comic: AtoonComic) {
