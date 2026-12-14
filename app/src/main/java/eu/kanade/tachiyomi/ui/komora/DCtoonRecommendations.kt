@@ -3,6 +3,8 @@ package eu.kanade.tachiyomi.ui.komora
 import android.content.Context
 import android.util.AtomicFile
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -156,6 +158,29 @@ internal object DCtoonRecommendations {
         }
     }
 
+    suspend fun addManually(context: Context, post: DCtoonHistoryPost, mangaId: Long): String = withContext(Dispatchers.IO) {
+        val work = works(context).firstOrNull { it.id == mangaId } ?: error("대상 작품이 서재에 없습니다.")
+        require(work.enabled) { "대상 작품의 탐색을 먼저 활성화하세요." }
+        val url = ComicExtractors.canonicalUrl(post.url)
+        require(Regex("""https://m\.dcinside\.com/board/comic_new6/\d+""").matches(url)) { "지원하지 않는 게시글 주소입니다." }
+        require(url !in work.origins) { "이미 다운로드된 게시글입니다." }
+        lock.withLock {
+            load(context)
+            val existing = _items.value.firstOrNull { it.mangaId == mangaId && it.url == url }
+            if (existing != null) {
+                if (existing.excluded) {
+                    save(context, _items.value.map { if (it.key == existing.key) it.copy(excluded = false) else it })
+                    "제외 목록에서 복구했습니다."
+                } else "이미 추천 목록에 있습니다."
+            } else {
+                val recommendation = DCtoonRecommendation(work.id, work.folder, work.title, url, post.title,
+                    chapterName(post.title) ?: post.title, post.date)
+                save(context, _items.value + recommendation)
+                "추천 목록에 추가했습니다."
+            }
+        }
+    }
+
     private data class Post(val url: String, val title: String, val date: LocalDate)
 
     private fun date(value: String): LocalDate? {
@@ -190,11 +215,13 @@ internal object DCtoonRecommendations {
 
     suspend fun scan(context: Context, from: LocalDate, progress: (Int, Int) -> Unit): Int = withContext(Dispatchers.IO) {
         check(scanLock.tryLock()) { "이미 탐색 중입니다." }
+        var history: DCtoonHistoryRun? = null
         try {
             require(from <= today()) { "오늘 이후 날짜는 선택할 수 없습니다." }
+            history = DCtoonSearchHistory.begin(context, from)
             reconcile(context)
-            val works = works(context).filter { it.enabled }
-            if (works.isEmpty()) return@withContext 0
+            val allWorks = works(context)
+            val works = allWorks.filter { it.enabled }
             val terms = works.associateWith { work -> (listOf(work.title) + work.aliases).map(::normalize).filter { it.isNotBlank() }.distinct() }
             val visited = mutableSetOf<String>()
             var added = 0
@@ -206,6 +233,30 @@ internal object DCtoonRecommendations {
                     .timeout(20000).maxBodySize(4 * 1024 * 1024).get()
                 val posts = posts(doc)
                 check(posts.isNotEmpty()) { "개념글 목록을 읽지 못했습니다. 페이지 " + page }
+                val previous = checkNotNull(history)
+                val existingRecommendations = lock.withLock { load(context); _items.value.associateBy { it.key } }
+                val snapshot = posts.map { post ->
+                    val normalized = normalize(post.title)
+                    val matched = allWorks.filter { work ->
+                        (listOf(work.title) + work.aliases).map(::normalize).any { it.isNotBlank() && normalized.contains(it) }
+                    }
+                    val downloaded = allWorks.filter { post.url in it.origins }
+                    val relevant = (matched + downloaded).distinctBy { it.id }
+                    val statuses = relevant.map { work ->
+                        val status = when {
+                            post.url in work.origins -> "이미 다운로드됨"
+                            !work.enabled -> "탐색 비활성"
+                            existingRecommendations[work.id.toString() + "|" + post.url]?.excluded == true -> "추천 제외"
+                            existingRecommendations.containsKey(work.id.toString() + "|" + post.url) -> "기존 추천"
+                            post.date < from || post.date > today() -> "기간 외"
+                            else -> "매칭 성공"
+                        }
+                        work.title + ": " + status
+                    }.ifEmpty { listOf(if (post.date < from || post.date > today()) "기간 외" else "미매칭") }
+                    DCtoonHistoryPost(page, post.title, post.url, post.date.toString(), relevant.map { it.title }, statuses)
+                }
+                history = previous.copy(pages = page, posts = previous.posts + snapshot)
+                DCtoonSearchHistory.checkpoint(context, checkNotNull(history))
                 check(posts.any { visited.add(it.url) }.also { posts.forEach { post -> visited.add(post.url) } }) { "동일 페이지 반복 감지: " + page }
                 val matches = posts.filter { it.date >= from && it.date <= today() }.flatMap { post ->
                     val normalized = normalize(post.title)
@@ -239,7 +290,17 @@ internal object DCtoonRecommendations {
             check(complete) { "500페이지 제한에 도달했습니다. 기간을 줄여 다시 탐색하세요. 수집한 결과는 저장했습니다." }
             reconcile(context)
             prefs(context).edit().putString("last_scan", java.time.ZonedDateTime.now(zone).format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))).apply()
+            history = checkNotNull(history).copy(status = "탐색 완료")
+            DCtoonSearchHistory.checkpoint(context, checkNotNull(history))
             added
+        } catch (e: CancellationException) {
+            withContext(NonCancellable) {
+                history?.let { DCtoonSearchHistory.checkpoint(context, it.copy(status = "탐색 중지")) }
+            }
+            throw e
+        } catch (e: Exception) {
+            history?.let { DCtoonSearchHistory.checkpoint(context, it.copy(status = "탐색 실패", error = e.message.orEmpty())) }
+            throw e
         } finally { scanLock.unlock() }
     }
 }

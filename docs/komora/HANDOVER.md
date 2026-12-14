@@ -63,3 +63,6 @@
 
 ## DCtoon manual recommendations
 - Separate 신규 회차 tab in place of visible legacy UpdatesTab. Existing update implementation remains. Manual scan only, fixed comic_new6 recommendation listing, default seven calendar days (KST), date picker, sequential pages (600 ms interval, maximum 500), explicit error/partial save. Match normalized title and manual aliases by complete substring, all matching works, no automatic aliases. Per-manga ID and URL storage using AtomicFile; exclude/restore, edit name, multi-select/direct single-post download via existing queue, remove successful entries, reconcile on tab entry. Per-work settings and badge reflect enabled works. No library view change. No automated tests; live listing raw HTML unavailable, verify selectors and date/pagination on device.
+
+## Search history
+- Add separate history icon to 신규 회차. Retain latest 5 scans, checkpoint all parsed regular posts from each fetched page including outside-date rows, historical per-work matching statuses, error and cancellation. Details support title/URL filter, copy/open, manual recommendation to enabled existing DCtoon work, exclude recovery only on explicit manual selection. No network-free reanalysis, no main screen redesign. Notices/ads and unparseable rows are not recorded by current crawler. Existing #44 history unavailable. Automated tests paused.

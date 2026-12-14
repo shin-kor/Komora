@@ -18,6 +18,7 @@ import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -164,6 +165,7 @@ internal data object DCtoonRecommendationTab : Tab {
         }
         Scaffold(topBar = {
             AppBar(title = "신규 회차", actions = {
+                IconButton(enabled = !busy, onClick = { navigator.push(DCtoonSearchHistoryScreen()) }) { Icon(Icons.Outlined.History, "검색 이력") }
                 IconButton(enabled = !busy, onClick = {
                     DatePickerDialog(context, { _, year, month, day ->
                         from = LocalDate.of(year, month + 1, day)
