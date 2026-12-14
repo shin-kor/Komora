@@ -166,6 +166,7 @@ fun MangaScreen(
 
     // For cover dialog
     onCoverClicked: () -> Unit,
+    onCoverLongClicked: (() -> Unit)? = null,
 
     // For top action menu
     onShareClicked: (() -> Unit)?,
@@ -246,6 +247,7 @@ fun MangaScreen(
             onContinueReading = onContinueReading,
             onSearch = onSearch,
             onCoverClicked = onCoverClicked,
+            onCoverLongClicked = onCoverLongClicked,
             onShareClicked = onShareClicked,
             onDownloadActionClicked = onDownloadActionClicked,
             onEditCategoryClicked = onEditCategoryClicked,
@@ -310,6 +312,7 @@ fun MangaScreen(
             onContinueReading = onContinueReading,
             onSearch = onSearch,
             onCoverClicked = onCoverClicked,
+            onCoverLongClicked = onCoverLongClicked,
             onShareClicked = onShareClicked,
             onDownloadActionClicked = onDownloadActionClicked,
             onEditCategoryClicked = onEditCategoryClicked,
@@ -382,6 +385,7 @@ private fun MangaScreenSmallImpl(
 
     // For cover dialog
     onCoverClicked: () -> Unit,
+    onCoverLongClicked: (() -> Unit)? = null,
 
     // For top action menu
     onShareClicked: (() -> Unit)?,
@@ -640,6 +644,7 @@ private fun MangaScreenSmallImpl(
                             isSourceIncognito = remember { state.source.isIncognitoModeEnabled() },
                             // KMK <--
                             onCoverClick = onCoverClicked,
+                            onCoverLongClick = onCoverLongClicked,
                             doSearch = onSearch,
                             // KMK -->
                             librarySearch = librarySearch,
@@ -851,6 +856,7 @@ private fun MangaScreenLargeImpl(
 
     // For cover dialog
     onCoverClicked: () -> Unit,
+    onCoverLongClicked: (() -> Unit)? = null,
 
     // For top action menu
     onShareClicked: (() -> Unit)?,
@@ -1101,6 +1107,7 @@ private fun MangaScreenLargeImpl(
                             isSourceIncognito = remember { state.source.isIncognitoModeEnabled() },
                             // KMK <--
                             onCoverClick = onCoverClicked,
+                            onCoverLongClick = onCoverLongClicked,
                             doSearch = onSearch,
                             // KMK -->
                             librarySearch = librarySearch,
