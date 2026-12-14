@@ -34,6 +34,7 @@ internal class AtoonRepository private constructor(private val context: Context)
         override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
     }
     private val touched = mutableMapOf<String, Long>()
+    private val maintenanceLock = Mutex()
 
     private fun stripe(key: String, locks: Array<Mutex>): Mutex =
         locks[(key.hashCode() and Int.MAX_VALUE) % locks.size]
@@ -48,9 +49,9 @@ internal class AtoonRepository private constructor(private val context: Context)
     suspend fun decodePreview(comic: AtoonComic, url: String): Bitmap? = withContext(Dispatchers.IO) {
         val key = imageKey(comic, url, "sample")
         bitmaps.get(key)?.let { return@withContext it }
+        val file = cachedImage(comic, url, "sample", emptySet())
         decodeLock.withLock {
             bitmaps.get(key)?.let { return@withLock it }
-            val file = cachedImage(comic, url, "sample", emptySet())
             val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(file.path, options)
             var sample = 1
@@ -84,6 +85,14 @@ internal class AtoonRepository private constructor(private val context: Context)
         if (provider?.baseUrl != configured) installProvider(AtoonCatalogueProvider(configured))
         val page = checkNotNull(provider) { "Atoon 사이트 연동 준비 중" }.main(query, cursor)
         db.putComics(page.comics)
+        maintenanceLock.withLock {
+            val now = System.currentTimeMillis()
+            if (now - prefs.getLong("last_maintenance", 0L) >= 24 * 60 * 60 * 1000L) {
+                val registered = Injekt.get<MangaRepository>().getMangaBySourceId(AtoonSource.ID).map { it.url }.toSet()
+                db.pruneOldComics(registered, now - 90L * 24 * 60 * 60 * 1000)
+                prefs.edit().putLong("last_maintenance", now).apply()
+            }
+        }
         val stored = db.comics(page.comics.map { it.toonId })
         AtoonDiagnostics.add("Database returned: ${stored.size}")
         page.copy(comics = stored)
@@ -212,7 +221,7 @@ internal class AtoonRepository private constructor(private val context: Context)
             if (size <= limitBytes()) break
             if (row.key == keep || (row.kind != "reader" && row.toonId in protectedIds)) continue
             val file = File(directory, row.key)
-            if (!file.exists() || file.delete()) { db.removeCache(row.key); size -= row.bytes }
+            if (!file.exists() || file.delete()) { db.removeCache(row.key); bitmaps.remove(row.key); touched.remove(row.key); size -= row.bytes }
         }
     }
 
@@ -233,7 +242,7 @@ internal class AtoonRepository private constructor(private val context: Context)
         imageLock.withLock {
             db.cacheRows().filter { it.kind == kind && (kind == "reader" || it.toonId !in protected) }.forEach { row ->
                 val file = File(directory, row.key)
-                if (!file.exists() || file.delete()) db.removeCache(row.key)
+                if (!file.exists() || file.delete()) { db.removeCache(row.key); bitmaps.remove(row.key); touched.remove(row.key) }
             }
         }
     }
