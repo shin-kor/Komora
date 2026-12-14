@@ -97,8 +97,14 @@ internal class AtoonCatalogueProvider(override val baseUrl: String) : AtoonProvi
                 it.selectFirst("td")?.text().equals(label, ignoreCase = true)
             }?.select("td")?.getOrNull(1)?.text().orEmpty()
             val cover = card.selectFirst(".dj-img1 img")
-            val coverUrl = cover?.let { it.absUrl("data-src").ifBlank { it.absUrl("src") } }
-                ?.toHttpUrlOrNull()?.takeIf { it.isHttps }?.toString()
+            val coverUrl = cover?.let { image ->
+                sequenceOf("data-komora-current-src", "data-src", "src")
+                    .mapNotNull { image.absUrl(it).toHttpUrlOrNull()?.takeIf { url -> url.isHttps } }
+                    .firstOrNull()?.toString()
+            }
+            if (cover != null && cover.hasAttr("data-komora-current-src")) {
+                AtoonDiagnostics.add("Cover selected by browser: ${cover.absUrl("data-komora-current-src")}; data-src: ${cover.absUrl("data-src")}")
+            }
             AtoonComic(
                 toonId = "${origin.scheme}://${origin.host}:${origin.port}/$id",
                 detailUrl = detail.toString(),
