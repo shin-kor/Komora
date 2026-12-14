@@ -50,46 +50,54 @@ import java.io.File
 import tachiyomi.presentation.core.components.material.Scaffold
 
 internal class AtoonMainScreen : Screen() {
-    private var rows by mutableStateOf(emptyList<AtoonComic>())
-    private var cursor by mutableStateOf<String?>(null)
-    private var coverGeneration by mutableStateOf(0)
+    // Voyager serializes Screen instances when the Activity stops. Keep Compose
+    // state out of that serialized object graph, and recreate it after restore.
+    @Transient
+    private var runtimeState: RuntimeState? = null
+
+    private class RuntimeState {
+        var rows by mutableStateOf(emptyList<AtoonComic>())
+        var cursor by mutableStateOf<String?>(null)
+        var coverGeneration by mutableStateOf(0)
+        var loadedBase: String? = null
+    }
     private var savedIndex = 0
     private var savedOffset = 0
-    private var loadedBase: String? = null
 
     @Composable
     override fun Content() {
+        val runtime = remember { runtimeState ?: RuntimeState().also { runtimeState = it } }
         val context = LocalContext.current
         val navigator = LocalNavigator.currentOrThrow
         val repo = remember { AtoonRepository.get(context) }
         val scope = rememberCoroutineScope()
-        val state = rememberLazyListState(savedIndex, savedOffset)
+        val state = rememberLazyListState(if (runtime.rows.isEmpty()) 0 else savedIndex, if (runtime.rows.isEmpty()) 0 else savedOffset)
         var busy by remember { mutableStateOf(false) }
         var error by remember { mutableStateOf<String?>(null) }
         fun fetch(reset: Boolean) {
-            if (busy || (!reset && cursor == null)) return
-            AtoonDiagnostics.add("UI refresh=$reset; current rows=${rows.size}; cursor=$cursor")
-            if (reset) coverGeneration++
+            if (busy || (!reset && runtime.cursor == null)) return
+            AtoonDiagnostics.add("UI refresh=$reset; current rows=${runtime.rows.size}; cursor=${runtime.cursor}")
+            if (reset) runtime.coverGeneration++
             busy = true
             scope.launch {
                 try {
-                    val page = repo.main(AtoonQuery(), if (reset) null else cursor)
-                    rows = ((if (reset) emptyList() else rows) + page.comics).distinctBy { it.toonId }
-                    AtoonDiagnostics.add("UI displayed rows: ${rows.size}; received: ${page.comics.size}")
-                    cursor = page.next.takeUnless { !reset && it == cursor }
-                    loadedBase = AtoonSettings.baseUrl(context)
+                    val page = repo.main(AtoonQuery(), if (reset) null else runtime.cursor)
+                    runtime.rows = ((if (reset) emptyList() else runtime.rows) + page.comics).distinctBy { it.toonId }
+                    AtoonDiagnostics.add("UI displayed rows: ${runtime.rows.size}; received: ${page.comics.size}")
+                    runtime.cursor = page.next.takeUnless { !reset && it == runtime.cursor }
+                    runtime.loadedBase = AtoonSettings.baseUrl(context)
                     if (reset) state.scrollToItem(0)
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) {
                     AtoonDiagnostics.add("Failure: ${e.javaClass.name}: ${e.message}; cause: ${e.cause}")
-                    cursor = null; error = e.message ?: "목록 조회 실패"
+                    runtime.cursor = null; error = e.message ?: "목록 조회 실패"
                 }
                 finally { busy = false }
             }
         }
 
         LaunchedEffect(Unit) {
-            if (rows.isEmpty() || loadedBase != AtoonSettings.baseUrl(context)) fetch(true)
+            if (runtime.rows.isEmpty() || runtime.loadedBase != AtoonSettings.baseUrl(context)) fetch(true)
         }
         LaunchedEffect(state) {
             snapshotFlow { state.firstVisibleItemIndex to state.firstVisibleItemScrollOffset }.collect { (index, offset) ->
@@ -97,9 +105,9 @@ internal class AtoonMainScreen : Screen() {
                 savedOffset = offset
             }
         }
-        LaunchedEffect(state, cursor, busy) {
-            if (cursor != null && !busy) snapshotFlow { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }.collect { last ->
-                if (last >= 0 && last >= rows.size - 3) fetch(false)
+        LaunchedEffect(state, runtime.cursor, busy) {
+            if (runtime.cursor != null && !busy) snapshotFlow { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }.collect { last ->
+                if (last >= 0 && last >= runtime.rows.size - 3) fetch(false)
             }
         }
 
@@ -121,9 +129,9 @@ internal class AtoonMainScreen : Screen() {
         }) { padding ->
             Column(Modifier.fillMaxSize().padding(padding)) {
                     LazyColumn(state = state, modifier = Modifier.weight(1f)) {
-                        items(rows, key = { it.toonId }) { comic ->
+                        items(runtime.rows, key = { it.toonId }) { comic ->
                             Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                val cover by produceState<File?>(null, comic.toonId, comic.coverUrl, coverGeneration) {
+                                val cover by produceState<File?>(null, comic.toonId, comic.coverUrl, runtime.coverGeneration) {
                                     value = null
                                     val url = comic.coverUrl
                                     if (url != null) {
@@ -161,7 +169,7 @@ internal class AtoonMainScreen : Screen() {
                             }
                             HorizontalDivider()
                         }
-                        if (!busy && rows.isEmpty()) item { Text("표시할 작품이 없습니다.", modifier = Modifier.padding(16.dp)) }
+                        if (!busy && runtime.rows.isEmpty()) item { Text("표시할 작품이 없습니다.", modifier = Modifier.padding(16.dp)) }
                         if (busy) item { Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
                     }
             }
