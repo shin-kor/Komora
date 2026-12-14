@@ -121,7 +121,7 @@ internal class AtoonMainScreen : Screen() {
         Scaffold(topBar = {
             AppBar(title = "Atoon", navigateUp = { navigator.pop() }, actions = {
                 IconButton(enabled = connected && !busy, onClick = { fetch(true) }) { Icon(Icons.Outlined.Refresh, "새로고침") }
-                IconButton(onClick = { navigator.push(AtoonCacheScreen()) }) { Icon(Icons.Outlined.Settings, "캐시 관리") }
+                IconButton(onClick = { navigator.push(AtoonSettingsScreen()) }) { Icon(Icons.Outlined.Settings, "설정") }
             })
         }) { padding ->
             Column(Modifier.fillMaxSize().padding(padding)) {
@@ -129,7 +129,8 @@ internal class AtoonMainScreen : Screen() {
                     Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text("Atoon 사이트 연동 준비 중", style = MaterialTheme.typography.titleMedium)
-                            Text("HTML 및 URL 규격이 연결되면 목록을 조회할 수 있습니다.", style = MaterialTheme.typography.bodySmall)
+                            Text("사이트 연동은 아직 활성화되지 않았습니다.", style = MaterialTheme.typography.bodySmall)
+                            TextButton(onClick = { navigator.push(AtoonSettingsScreen()) }) { Text("Atoon 설정") }
                         }
                     }
                 } else {

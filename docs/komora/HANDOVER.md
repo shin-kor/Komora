@@ -78,3 +78,10 @@
 
 ## Atoon foundation (provider not installed)
 - Native Atoon entry, isolated SQLite metadata/detail/sample/cache tables, provider contract for main/detail/image requests, cursor pagination and fixed random sample indices, 2 GiB file cache LRU primitives, large-cover list and long-press preview UI scaffold, cache statistics/settings, HttpSource page/chapter mapping skeleton. No real host/HTML or mock content shipped. Online reader image headers/cache integration, favorites/download actions, automatic visible sample fetch, query-string filters, merge/split and protection binding are not finished. Existing DCtoon matching untouched. Atoon displays a preparation screen until a real provider is implemented.
+
+
+### Atoon URL settings and desktop design
+
+- Settings persist a user-editable HTTPS Base URL (default https://example.com), with validation and reset. Saving does not activate a provider, fetch remote content, or delete library data.
+- Remote provider remains unconnected. Future approved providers must namespace their work IDs by source identity before storing data.
+- Desktop integration is design-only: synchronize library metadata and logical chapter/merge structure, not files or device-specific paths. PC archives remain local and may open in Honeyview or another external viewer.
