@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -93,6 +94,9 @@ internal class AtoonDetailScreen(private val comicId: String) : Screen() {
                         Text("태그", style = MaterialTheme.typography.titleMedium)
                         Text(comic.tags.joinToString(" · ").ifBlank { "없음" })
                         if (!info?.characters.isNullOrEmpty()) Text("캐릭터: ${info?.characters?.joinToString(", ")}")
+                    }
+                    item {
+                        Button(onClick = { navigator.push(AtoonLocalReaderScreen(comic.title)) }) { Text("보유 파일로 읽기") }
                     }
                     item {
                         OutlinedButton(onClick = {
