@@ -56,7 +56,7 @@ internal class AtoonDetailScreen(private val comicId: String) : Screen() {
             try {
                 val comic = checkNotNull(repo.comic(comicId)) { "작품 정보를 찾을 수 없습니다." }
                 original = comic
-                detail = AtoonDetailLoader.load(comic)
+                detail = repo.workDetail(comic, refresh = generation > 0)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
