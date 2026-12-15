@@ -99,6 +99,8 @@ internal object AtoonSource : HttpSource() {
     override suspend fun getImage(page: Page): Response {
         return try {
             AtoonReaderPages.imageRequests.withPermit {
+                if (page.imageUrl.isNullOrEmpty()) page.imageUrl = AtoonReaderPages.imageUrl(page)
+                val originalCacheKey = page.imageUrl
                 try {
                     super.getImage(page)
                 } catch (e: CancellationException) {
@@ -107,7 +109,10 @@ internal object AtoonSource : HttpSource() {
                     if (!e.message.orEmpty().contains(Regex("(?<![0-9])(401|403|404|410)(?![0-9])"))) throw e
                     AtoonReaderPages.invalidateImage(page)
                     page.imageUrl = AtoonReaderPages.imageUrl(page, force = true)
-                    super.getImage(page)
+                    val recovered = super.getImage(page)
+                    // HttpPageLoader captures this key before calling getImage. Keep its stream/cache identity consistent.
+                    page.imageUrl = originalCacheKey
+                    recovered
                 }
             }.also { response ->
                 AtoonDiagnostics.add("Reader image HTTP ${response.code}: page ${page.number}; type=${response.header("Content-Type")}")
@@ -267,6 +272,7 @@ internal object AtoonReaderPages {
     ): T = renderLock.withLock {
         withContext(Dispatchers.Main) {
             handler.removeCallbacks(idleRelease)
+            if (force) releaseView()
             val webView = reusableView ?: WebView(Injekt.get<Application>()).also {
                 reusableView = it
                 AtoonPerformance.viewOpened()
@@ -301,8 +307,7 @@ internal object AtoonReaderPages {
                     }
                 }
                 AtoonDiagnostics.add("Reader WebView load: $stage; $expected")
-                if (force && webView.url == expected.toString()) webView.reload()
-                else if (webView.url != expected.toString()) webView.loadUrl(expected.toString())
+                if (webView.url != expected.toString()) webView.loadUrl(expected.toString())
                 var previous: T? = null
                 var stable = 0
                 val result = withTimeoutOrNull(30000L) {
