@@ -1,8 +1,6 @@
 package eu.kanade.domain.source.interactor
 
 import eu.kanade.domain.source.service.SourcePreferences
-import eu.kanade.tachiyomi.ui.komora.DCtoonSource
-import eu.kanade.tachiyomi.ui.komora.atoon.AtoonSource
 import exh.source.BlacklistedSources
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -46,7 +44,7 @@ class GetEnabledSources(
             }
             val sourcesInSourceCategories = sourcesAndCategories.map { it.first }
             sources
-                .filter { it.lang in enabledLanguages || it.isLocal() || it.id == DCtoonSource.ID || it.id == AtoonSource.ID }
+                .filter { it.lang in enabledLanguages || it.isLocal() || eu.kanade.tachiyomi.ui.komora.VendorRegistry.isCustomSource(it.id) }
                 .filterNot { it.id.toString() in disabledSources || it.id in BlacklistedSources.HIDDEN_SOURCES }
                 .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
                 .flatMap {

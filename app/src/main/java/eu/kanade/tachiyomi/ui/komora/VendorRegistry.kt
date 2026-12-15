@@ -27,6 +27,10 @@ import java.io.File
 internal interface VendorAdapter {
     val source: Source? get() = null
     val key: String get() = "other"
+    val label: String get() = key
+    val libraryFilterOrder: Int get() = Int.MAX_VALUE
+    val directLibraryIdentity: Boolean get() = false
+    suspend fun libraryIds(context: Context, library: List<LibraryManga>): Set<Long> = emptySet()
     val home: (() -> Screen)? get() = null
     val coverTheme: Boolean get() = true
     val authorContent: (@Composable (String, (String) -> Unit) -> Unit)? get() = null
@@ -39,28 +43,26 @@ internal interface VendorAdapter {
     suspend fun recordRead(context: Context, manga: Manga) {}
 }
 
-private object DefaultVendor : VendorAdapter
+private object DefaultVendor : VendorAdapter {
+    override val label = "기타"
+}
 internal object VendorRegistry {
     private val adapters = listOf(DCtoonVendor, AtoonVendor)
     val sources: List<Source> get() = adapters.mapNotNull { it.source }
     val allKeys = adapters.map { it.key }.toSet() + DefaultVendor.key
-    val filterOptions = listOf(AtoonVendor.key to "Atoon", DCtoonVendor.key to "DCtoon", DefaultVendor.key to "기타")
+    val filterOptions = (adapters + DefaultVendor).sortedBy { it.libraryFilterOrder }.map { it.key to it.label }
     fun isCustomSource(sourceId: Long): Boolean = adapters.any { it.source?.id == sourceId }
     fun resolve(sourceId: Long): VendorAdapter = adapters.firstOrNull { it.source?.id == sourceId } ?: DefaultVendor
     fun initialize(application: Application) { adapters.forEach { it.initialize(application) } }
     suspend fun filterLibrary(context: Context, library: List<LibraryManga>, sourceFilter: Long?, selected: Set<String>): List<LibraryManga> {
         if (sourceFilter != null) return library.filter { it.manga.source == sourceFilter }
         if (selected == allKeys) return library
-        val dcIds = if ("dctoon" in selected || "other" in selected) {
-            KomoraCatalogueCache.update(context, library)
-            KomoraCatalogueCache.works.value.map { it.id }.toSet()
-        } else emptySet()
+        val indirect = adapters.filterNot { it.directLibraryIdentity }
+        val indirectIds = indirect.filter { it.key in selected || DefaultVendor.key in selected }
+            .associateWith { it.libraryIds(context, library) }
         return library.filter { row ->
-            val key = when {
-                resolve(row.manga.source).key == AtoonVendor.key -> AtoonVendor.key
-                row.id in dcIds -> DCtoonVendor.key
-                else -> DefaultVendor.key
-            }
+            val direct = resolve(row.manga.source).takeIf { it.directLibraryIdentity }
+            val key = direct?.key ?: indirectIds.entries.firstOrNull { row.id in it.value }?.key ?: DefaultVendor.key
             key in selected
         }
     }

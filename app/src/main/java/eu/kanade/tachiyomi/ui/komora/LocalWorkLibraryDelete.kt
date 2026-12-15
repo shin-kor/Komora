@@ -33,3 +33,10 @@ internal fun LocalWorkLibraryDelete(
         }
     }
 }
+
+@Composable
+internal fun rememberLocalWorkDeleteError(): (String) -> Unit {
+    val error = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    error.value?.let { KomoraErrorDialog(it) { error.value = null } }
+    return { error.value = it }
+}

@@ -16,8 +16,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import eu.kanade.tachiyomi.ui.komora.KomoraErrorDialog
-import kotlinx.coroutines.CancellationException
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
@@ -114,8 +112,7 @@ data object LibraryTab : Tab {
         val navigator = LocalNavigator.currentOrThrow
         val context = LocalContext.current
         val scope = rememberCoroutineScope()
-        var komoraError by remember { mutableStateOf<String?>(null) }
-        komoraError?.let { KomoraErrorDialog(it) { komoraError = null } }
+        val localDeleteError = eu.kanade.tachiyomi.ui.komora.rememberLocalWorkDeleteError()
         val haptic = LocalHapticFeedback.current
 
         val screenModel = rememberScreenModel { LibraryScreenModel() }
@@ -394,7 +391,7 @@ data object LibraryTab : Tab {
                         onDismiss = onDismissRequest,
                         onClearSelection = screenModel::clearSelection,
                         onRemoveRemote = { remote, files -> screenModel.removeMangas(remote, true, files) },
-                        onError = { komoraError = it },
+                        onError = localDeleteError,
                     )
                 } else DeleteLibraryMangaDialog(
                     containsLocalManga = false,

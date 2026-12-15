@@ -16,6 +16,9 @@ import java.io.File
 internal object AtoonVendor : VendorAdapter {
     override val source = AtoonSource
     override val key = "atoon"
+    override val label = "Atoon"
+    override val libraryFilterOrder = 0
+    override val directLibraryIdentity = true
     override val home: () -> Screen = { AtoonHomeScreen() }
     override val coverTheme = false
     override val recordsReads = true

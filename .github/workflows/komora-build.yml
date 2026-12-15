@@ -24,6 +24,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Audit vendor source boundaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p komora-test-results
+          python3 .github/scripts/komora-vendor-audit.py | tee komora-test-results/vendor-audit.txt
       - name: Set up JDK
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
         with:

@@ -49,8 +49,6 @@ import eu.kanade.tachiyomi.ui.manga.MangaScreen
 import eu.kanade.tachiyomi.ui.more.MoreTab
 import eu.kanade.tachiyomi.ui.setting.SettingsScreen
 import eu.kanade.tachiyomi.ui.updates.UpdatesTab
-import eu.kanade.tachiyomi.ui.komora.DCtoonRecommendationTab
-import eu.kanade.tachiyomi.ui.komora.DCtoonRecommendations
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collectLatest
@@ -84,7 +82,7 @@ object HomeScreen : Screen() {
 
     private val TABS = listOf(
         LibraryTab,
-        DCtoonRecommendationTab,
+        eu.kanade.tachiyomi.ui.komora.VendorHome.updatesTab,
         HistoryTab,
         BrowseTab,
         MoreTab,
@@ -182,7 +180,7 @@ object HomeScreen : Screen() {
                     openTabEvent.receiveAsFlow().collectLatest {
                         tabNavigator.current = when (it) {
                             is Tab.Library -> LibraryTab
-                            Tab.Updates -> DCtoonRecommendationTab
+                            Tab.Updates -> eu.kanade.tachiyomi.ui.komora.VendorHome.updatesTab
                             Tab.History -> HistoryTab
                             is Tab.Browse -> {
                                 if (it.toExtensions) {
@@ -284,13 +282,8 @@ object HomeScreen : Screen() {
         BadgedBox(
             badge = {
                 when {
-                    tab is DCtoonRecommendationTab -> {
-                        val context = LocalContext.current.applicationContext
-                        val count by produceState(initialValue = 0) {
-                            try { DCtoonRecommendations.loadLocal(context) } catch (_: Exception) { }
-                            DCtoonRecommendations.count.collectLatest { value = it }
-                        }
-                        if (count > 0) Badge { Text(count.toString()) }
+                    tab == eu.kanade.tachiyomi.ui.komora.VendorHome.updatesTab -> {
+                        eu.kanade.tachiyomi.ui.komora.VendorHome.UpdatesBadge()
                     }
                     tab is UpdatesTab -> {
                         val count by produceState(initialValue = 0) {
