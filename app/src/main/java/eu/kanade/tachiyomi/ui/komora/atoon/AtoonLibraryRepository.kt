@@ -77,7 +77,12 @@ internal object AtoonLibraryRepository {
         val db = AtoonRepository.get(context).db
         val originals = db.comics(chapters.map { it.url }).associateBy { it.toonId }
         val users = db.userData()
-        AtoonLibraryWork(manga, chapters.map { AtoonLibraryChapter(it, originals[it.url], users[it.url] ?: AtoonWorkUser()) },
+        val repository = Injekt.get<ChapterRepository>()
+        val normalized = chapters.map { chapter ->
+            val original = originals[chapter.url]
+            if (original != null) normalizeAtoonChapter(repository, chapter, original.chapterName) else chapter
+        }
+        AtoonLibraryWork(manga, normalized.map { AtoonLibraryChapter(it, originals[it.url], users[it.url] ?: AtoonWorkUser()) },
             workStats(db)[mangaId] ?: AtoonWorkUser())
     }
 }
