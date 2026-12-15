@@ -23,6 +23,13 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.json.JSONArray
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -73,6 +80,10 @@ import androidx.compose.foundation.clickable
 import java.io.File
 import tachiyomi.presentation.core.components.material.Scaffold
 
+private const val LATEST_CACHE_LIMIT = 500
+private const val LATEST_REFRESH_INTERVAL = 60_000L
+private val latestRequestLock = Mutex()
+
 internal class AtoonMainScreen(private val searchKind: String? = null, private val searchValue: String? = null) : Screen() {
     // Voyager serializes Screen instances when the Activity stops. Keep Compose
     // state out of that serialized object graph, and recreate it after restore.
@@ -84,6 +95,7 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
         var cursor by mutableStateOf<String?>(null)
         var coverGeneration by mutableStateOf(0)
         var loadedBase: String? = null
+        var lastRefresh = 0L
     }
     private var savedIndex = 0
     private var savedOffset = 0
@@ -92,6 +104,7 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
     @Composable
     override fun Content() = LatestContent()
 
+    @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     fun LatestContent(topTabs: (@Composable () -> Unit)? = null) {
         val runtime = remember { runtimeState ?: RuntimeState().also { runtimeState = it } }
@@ -114,7 +127,11 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
         LaunchedEffect(Unit) { AtoonUserData.load(context) }
         val state = rememberLazyListState(if (runtime.rows.isEmpty()) 0 else savedIndex, if (runtime.rows.isEmpty()) 0 else savedOffset)
         var previewComic by remember { mutableStateOf<AtoonComic?>(null) }
+        val isLatest = searchKind == null && searchValue.isNullOrBlank()
+        val cache = remember { context.getSharedPreferences("atoon-latest-list", 0) }
+        var initialized by remember { mutableStateOf(!isLatest) }
         var busy by remember { mutableStateOf(false) }
+        var refreshing by remember { mutableStateOf(false) }
         var error by remember { mutableStateOf<String?>(null) }
         var opening by remember { mutableStateOf(false) }
         fun openComic(comic: AtoonComic) {
@@ -167,35 +184,107 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
                 finally { favoriteBusy = false }
             }
         }
+        suspend fun saveLatest(base: String) = withContext(Dispatchers.IO) {
+            val ids = JSONArray(runtime.rows.take(LATEST_CACHE_LIMIT).map { it.toonId })
+            cache.edit().putString("base", base).putString("ids", ids.toString())
+                .putString("cursor", if (runtime.rows.size <= LATEST_CACHE_LIMIT) runtime.cursor else AtoonSearch.url(base, null, null).toString())
+                .putLong("refreshed", runtime.lastRefresh).apply()
+        }
+
         fun fetch(reset: Boolean) {
-            if (busy || (!reset && runtime.cursor == null)) return
-            AtoonDiagnostics.add("UI refresh=$reset; current rows=${runtime.rows.size}; cursor=${runtime.cursor}")
-            if (reset) runtime.coverGeneration++
+            if (!initialized || busy || (!reset && runtime.cursor == null)) return
+            val base = AtoonSettings.baseUrl(context)
+            if (runtime.loadedBase != null && runtime.loadedBase != base && !reset) return
+            val sameBase = runtime.loadedBase == base
+            val oldRows = if (sameBase) runtime.rows else emptyList()
+            val oldCursor = if (sameBase) runtime.cursor else null
+            if (reset && (!isLatest || !sameBase)) runtime.coverGeneration++
             busy = true
+            refreshing = reset
             scope.launch {
                 try {
-                    val page = repo.main(AtoonQuery(text = searchValue.orEmpty(), kind = searchKind), if (reset) null else runtime.cursor)
-                    runtime.rows = ((if (reset) emptyList() else runtime.rows) + page.comics).distinctBy { it.toonId }
-                    AtoonDiagnostics.add("UI displayed rows: ${runtime.rows.size}; received: ${page.comics.size}")
-                    runtime.cursor = page.next.takeUnless { !reset && it == runtime.cursor }
-                    runtime.loadedBase = AtoonSettings.baseUrl(context)
-                    if (reset) state.scrollToItem(0)
+                    val query = AtoonQuery(text = searchValue.orEmpty(), kind = searchKind)
+                    suspend fun load() {
+                        val page = repo.main(query, if (reset) null else oldCursor)
+                        var next = page.next
+                        val incoming = page.comics.toMutableList()
+                        if (isLatest && reset && oldRows.isNotEmpty()) {
+                            val known = oldRows.mapTo(hashSetOf()) { it.toonId }
+                            val visited = hashSetOf<String>()
+                            // Reconcile shifted page boundaries; bound each refresh to five pages.
+                            while (incoming.none { it.toonId in known } && next != null && visited.size < 4) {
+                                val cursor = checkNotNull(next)
+                                if (!visited.add(cursor)) break
+                                val more = repo.main(query, cursor)
+                                incoming.addAll(more.comics)
+                                next = more.next
+                            }
+                        }
+                        if (AtoonSettings.baseUrl(context) != base) return
+                        val merged = when {
+                            isLatest && reset -> (incoming + oldRows).distinctBy { it.toonId }
+                            reset -> incoming.distinctBy { it.toonId }
+                            else -> (oldRows + incoming).distinctBy { it.toonId }
+                        }
+                        val atTop = state.firstVisibleItemIndex == 0 && state.firstVisibleItemScrollOffset == 0
+                        runtime.rows = merged
+                        // Rewalk the current site's pagination after new rows shift page boundaries.
+                        runtime.cursor = if (reset) next else next.takeUnless { it == oldCursor }
+                        runtime.loadedBase = base
+                        if (reset) runtime.lastRefresh = System.currentTimeMillis()
+                        if (isLatest && runtime.rows.size <= LATEST_CACHE_LIMIT) saveLatest(base)
+                        else if (isLatest && reset) {
+                            // Persist only the first 500 rows; restart pagination after the refreshed prefix.
+                            saveLatest(base)
+                        }
+                        if (reset && (!isLatest || atTop)) state.scrollToItem(0)
+                        AtoonDiagnostics.add("UI displayed rows: ${runtime.rows.size}; received: ${incoming.size}")
+                    }
+                    if (isLatest) latestRequestLock.withLock { load() } else load()
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) {
-                    AtoonDiagnostics.add("Failure: ${e.javaClass.name}: ${e.message}; cause: ${e.cause}")
-                    runtime.cursor = null; error = e.message ?: "목록 조회 실패"
+                    AtoonDiagnostics.add("Failure: ${e.javaClass.name}: ${e.message}")
+                    error = e.message ?: "목록 조회 실패"
                 }
-                finally { busy = false }
+                finally { refreshing = false; busy = false }
             }
         }
 
         LaunchedEffect(Unit) {
-            if (runtime.rows.isEmpty() || runtime.loadedBase != AtoonSettings.baseUrl(context)) fetch(true)
+            val base = AtoonSettings.baseUrl(context)
+            if (runtime.loadedBase != base) {
+                runtime.rows = emptyList()
+                runtime.cursor = null
+                runtime.lastRefresh = 0L
+            }
+            if (isLatest && runtime.rows.isEmpty()) {
+                try {
+                    val cached = withContext(Dispatchers.IO) {
+                        if (cache.getString("base", null) != base) null else {
+                            val ids = JSONArray(cache.getString("ids", "[]"))
+                            val rows = repo.db.comics((0 until minOf(ids.length(), LATEST_CACHE_LIMIT)).map { ids.getString(it) })
+                            Triple(rows, cache.getString("cursor", null), cache.getLong("refreshed", 0L))
+                        }
+                    }
+                    if (cached != null && cached.first.isNotEmpty()) {
+                        runtime.rows = cached.first
+                        runtime.cursor = cached.second
+                        runtime.lastRefresh = cached.third
+                        runtime.loadedBase = base
+                    }
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { AtoonDiagnostics.add("Latest cache read failed: ${e.message}") }
+            }
+            initialized = true
+            if (runtime.rows.isEmpty() || runtime.loadedBase != base ||
+                (isLatest && System.currentTimeMillis() - runtime.lastRefresh !in 0 until LATEST_REFRESH_INTERVAL)
+            ) fetch(true)
         }
         val latestRows by rememberUpdatedState(runtime.rows)
         val selectedPreview by rememberUpdatedState(previewComic)
         val latestBusy by rememberUpdatedState(busy)
-        LaunchedEffect(runtime.coverGeneration, lifecycle) {
+        LaunchedEffect(runtime.coverGeneration, lifecycle, busy) {
+            if (busy) return@LaunchedEffect
             lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 val completed = mutableSetOf<String>()
                 val attempts = mutableMapOf<String, Long>()
@@ -216,7 +305,7 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
                         for (comic in candidates) {
                             if (AtoonPerformance.underPressure()) break
                             if (state.firstVisibleItemIndex != first || latestRows !== rows || selectedPreview?.toonId != (if (selected >= 0) rows.getOrNull(selected)?.toonId else null)) break
-                            if (latestBusy && pageIndex > 0) break
+                            if (latestBusy) break
                             try {
                                 val detail = repo.workDetail(comic)
                                 val sample = repo.previewSamples(detail).getOrNull(pageIndex) ?: continue
@@ -257,8 +346,8 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
                 savedOffset = offset
             }
         }
-        LaunchedEffect(state, runtime.cursor, busy) {
-            if (runtime.cursor != null && !busy) snapshotFlow { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }.collect { last ->
+        LaunchedEffect(state, runtime.cursor, busy, initialized) {
+            if (initialized && runtime.cursor != null && !busy) snapshotFlow { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }.collect { last ->
                 if (last >= 0 && last >= runtime.rows.size - 3) fetch(false)
             }
         }
@@ -277,7 +366,7 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
         Scaffold(topBar = {
             Column {
             AppBar(title = when (searchKind) { "artist" -> "작가: $searchValue"; "tag" -> "태그: $searchValue"; else -> "최신목록" }, navigateUp = { navigator.pop() }, actions = {
-                IconButton(enabled = !busy, onClick = { fetch(true) }) { Icon(Icons.Outlined.Refresh, "새로고침") }
+                IconButton(enabled = initialized && !busy, onClick = { fetch(true) }) { Icon(Icons.Outlined.Refresh, "새로고침") }
                 TextButton(onClick = {
                     val url = AtoonSearch.url(AtoonSettings.baseUrl(context), searchKind, searchValue).toString()
                     AtoonDiagnostics.add("WebView open: $url")
@@ -291,8 +380,12 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
         }) { padding ->
             BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
                 val coverWidth = (maxWidth * 0.36f).coerceIn(110.dp, 160.dp)
-                Column(Modifier.fillMaxSize()) {
-                    LazyColumn(state = state, modifier = Modifier.weight(1f)) {
+                PullToRefreshBox(
+                    isRefreshing = refreshing || !initialized,
+                    onRefresh = { fetch(true) },
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    LazyColumn(state = state, modifier = Modifier.fillMaxSize()) {
                         items(runtime.rows, key = { it.toonId }) { comic ->
                             AtoonComicItem(
                                 repo = repo, comic = comic, coverWidth = coverWidth, preferences = preferences,
@@ -310,8 +403,8 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
                             )
                             HorizontalDivider(modifier = Modifier.padding(start = coverWidth + 28.dp))
                         }
-                        if (!busy && runtime.rows.isEmpty()) item { Text("표시할 작품이 없습니다.", modifier = Modifier.padding(16.dp)) }
-                        if (busy) item { Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
+                        if (initialized && !busy && runtime.rows.isEmpty()) item { Text("표시할 작품이 없습니다.", modifier = Modifier.padding(16.dp)) }
+                        if (busy && !refreshing) item { Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
                     }
                 }
             }
