@@ -14,6 +14,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -94,16 +96,30 @@ internal object AtoonSource : HttpSource() {
         throw e
     }
 
-    override suspend fun getImage(page: Page): Response = try {
-        val response = super.getImage(page)
-        AtoonDiagnostics.add("Reader image HTTP ${response.code}: page ${page.number}; type=${response.header("Content-Type")}")
-        response
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        AtoonReaderPages.invalidateImage(page)
-        AtoonDiagnostics.add("Reader image request failure: page ${page.number}; ${e.javaClass.simpleName}: ${e.message}")
-        throw e
+    override suspend fun getImage(page: Page): Response {
+        return try {
+            AtoonReaderPages.imageRequests.withPermit {
+                try {
+                    super.getImage(page)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (!e.message.orEmpty().contains(Regex("(?<![0-9])(401|403|404|410)(?![0-9])"))) throw e
+                    AtoonReaderPages.invalidateImage(page)
+                    page.imageUrl = AtoonReaderPages.imageUrl(page, force = true)
+                    super.getImage(page)
+                }
+            }.also { response ->
+                AtoonDiagnostics.add("Reader image HTTP ${response.code}: page ${page.number}; type=${response.header("Content-Type")}")
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AtoonReaderPages.invalidateImage(page)
+            page.imageUrl = null
+            AtoonDiagnostics.add("Reader image request failure: page ${page.number}; ${e.javaClass.simpleName}: ${e.message}")
+            throw e
+        }
     }
 
     override fun imageRequest(page: Page): Request =
@@ -135,6 +151,7 @@ internal fun AtoonComic.toManga(): SManga = SManga.create().also {
 internal object AtoonReaderPages {
     private val readerPath = Regex("/reader/([0-9]+)[.]html")
     private val renderLock = Mutex()
+    val imageRequests = Semaphore(2)
     private const val CACHE_TTL = 10 * 60_000L
     private data class Cached<T>(val value: T, val time: Long)
     private val pageCounts = android.util.LruCache<String, Cached<List<Int>>>(32)
@@ -200,13 +217,13 @@ internal object AtoonReaderPages {
         }
     }
 
-    suspend fun imageUrl(page: Page): String {
+    suspend fun imageUrl(page: Page, force: Boolean = false): String {
         val expected = checkNotNull(page.url.toHttpUrlOrNull())
         require(expected.isHttps && readerPath.matches(expected.encodedPath))
         require(expected.fragment?.toIntOrNull() == page.index + 1)
         val key = expected.toString()
-        fresh(imageUrls, key)?.let { return it }
-        return render(expected, "image page ${page.number}") { webView ->
+        if (!force) fresh(imageUrls, key)?.let { return it }
+        return render(expected, "image page ${page.number}", force) { webView ->
             val raw = evaluate(webView, """
                 (() => {
                     const number = Number(location.hash.slice(1));
@@ -245,6 +262,7 @@ internal object AtoonReaderPages {
     private suspend fun <T : Any> render(
         expected: HttpUrl,
         stage: String,
+        force: Boolean = false,
         extract: suspend (WebView) -> T?,
     ): T = renderLock.withLock {
         withContext(Dispatchers.Main) {
@@ -283,7 +301,8 @@ internal object AtoonReaderPages {
                     }
                 }
                 AtoonDiagnostics.add("Reader WebView load: $stage; $expected")
-                if (webView.url != expected.toString()) webView.loadUrl(expected.toString())
+                if (force && webView.url == expected.toString()) webView.reload()
+                else if (webView.url != expected.toString()) webView.loadUrl(expected.toString())
                 var previous: T? = null
                 var stable = 0
                 val result = withTimeoutOrNull(30000L) {
