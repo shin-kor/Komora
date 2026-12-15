@@ -31,6 +31,15 @@ internal object AtoonLibraryRepository {
         chapters.getChapterByUrl(toonId).mapNotNull { favorites[it.mangaId] }.distinctBy { it.id }.singleOrNull()
     }
 
+    suspend fun memberships(favorites: List<Manga>): Map<String, Manga> = withContext(Dispatchers.IO) {
+        val chapters = Injekt.get<ChapterRepository>()
+        buildMap {
+            favorites.filter { it.favorite && it.source == AtoonSource.ID }.forEach { manga ->
+                chapters.getChapterByMangaId(manga.id).forEach { chapter -> put(chapter.url, manga) }
+            }
+        }
+    }
+
     suspend fun protectedOriginals(favoritesOnly: Boolean): Set<String> = withContext(Dispatchers.IO) {
         val mangas = Injekt.get<MangaRepository>().getMangaBySourceId(AtoonSource.ID).filter { !favoritesOnly || it.favorite }
         val chapters = Injekt.get<ChapterRepository>()

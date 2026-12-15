@@ -20,6 +20,7 @@ internal object AtoonVendor : VendorAdapter {
     override val libraryFilterOrder = 0
     override val directLibraryIdentity = true
     override val home: () -> Screen = { AtoonHomeScreen() }
+    override fun libraryWork(manga: Manga): Screen? = if (manga.favorite) AtoonWorkScreen(manga.id) else null
     override val coverTheme = false
     override val recordsReads = true
     override val readerCountKey = "atoon_counted"
@@ -35,4 +36,5 @@ internal object AtoonVendor : VendorAdapter {
         return repo.cachedImage(comic, url, "cover", emptySet())
     }
     override suspend fun recordRead(context: Context, manga: Manga) = AtoonUserData.read(context, manga.url)
+    override suspend fun recordChapterRead(context: Context, manga: Manga, chapterUrl: String) = AtoonUserData.read(context, chapterUrl)
 }

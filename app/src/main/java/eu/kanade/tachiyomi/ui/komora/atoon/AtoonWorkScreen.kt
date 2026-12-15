@@ -60,6 +60,7 @@ internal class AtoonWorkScreen(private val mangaId: Long) : Screen() {
                 try {
                     AtoonUserData.load(context)
                     work = AtoonLibraryRepository.work(context, mangaId)
+                    work?.let { AtoonUserData.seedWork(context, it.manga) }
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) { error = e.message ?: "작품 조회 실패" }
                 finally { loading = false }
@@ -117,7 +118,7 @@ internal class AtoonWorkScreen(private val mangaId: Long) : Screen() {
                                 onArtist = { navigator.push(AtoonMainScreen("artist", it)) },
                                 onTag = { navigator.push(AtoonMainScreen("tag", it)) },
                                 onPreference = { kind, display -> preference = kind to display },
-                                trailing = { TextButton(onClick = { info = comic }) { Text("정보") } },
+                                trailing = { TextButton(onClick = { navigator.push(AtoonOriginalScreen(comic.toonId)) }) { Text("정보") } },
                                 footer = {
                                     TextButton(onClick = { rating = comic }) {
                                         Text("${(1..5).joinToString("") { if (it <= (value.rating ?: 0)) "★" else "☆" }} · 열람 ${value.reads}회")

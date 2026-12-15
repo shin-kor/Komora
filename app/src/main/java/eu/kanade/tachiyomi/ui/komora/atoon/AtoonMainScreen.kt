@@ -101,7 +101,10 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
         val scope = rememberCoroutineScope()
         val mangas = remember { Injekt.get<MangaRepository>() }
         val favorites by remember { mangas.getFavoritesBySourceId(AtoonSource.ID) }.collectAsState(initial = emptyList())
-        val favoriteIds = remember(favorites) { favorites.map { it.url }.toSet() }
+        val membership by produceState(emptyMap<String, tachiyomi.domain.manga.model.Manga>(), favorites) {
+            value = AtoonLibraryRepository.memberships(favorites)
+        }
+        val favoriteIds = membership.keys
         val preferences by AtoonUserData.preferences.collectAsState()
         var editPreference by remember { mutableStateOf<Pair<String, String>?>(null) }
         var removeComic by remember { mutableStateOf<AtoonComic?>(null) }
@@ -120,8 +123,7 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
             savedOffset = state.firstVisibleItemScrollOffset
             scope.launch {
                 try {
-                    val (manga, _) = ensureAtoonChapter(comic)
-                    navigator.push(MangaScreen(manga.id, fromSource = true))
+                    navigator.push(AtoonOriginalScreen(comic.toonId))
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -137,6 +139,7 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
             scope.launch {
                 try {
                     if (add) {
+                        if (AtoonLibraryRepository.owner(comic.toonId) != null) return@launch
                         val categories = Injekt.get<GetCategories>().await()
                         val defaultId = Injekt.get<LibraryPreferences>().defaultCategory().get().toLong()
                         val default = categories.firstOrNull { it.id == defaultId }
@@ -148,8 +151,14 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
                         val selected = category ?: default?.id
                         mangas.setMangaCategories(manga.id, listOfNotNull(selected?.takeIf { it != 0L }))
                         check(Injekt.get<UpdateManga>().awaitUpdateFavorite(manga.id, true))
+                        AtoonUserData.seedWork(context, manga)
                     } else {
-                        val manga = mangas.getMangaByUrlAndSourceId(comic.toonId, AtoonSource.ID) ?: return@launch
+                        val manga = AtoonLibraryRepository.owner(comic.toonId) ?: return@launch
+                        val members = Injekt.get<tachiyomi.domain.chapter.repository.ChapterRepository>().getChapterByMangaId(manga.id)
+                        if (members.size != 1 || manga.url != comic.toonId) {
+                            navigator.push(AtoonWorkScreen(manga.id))
+                            return@launch
+                        }
                         check(Injekt.get<UpdateManga>().awaitUpdateFavorite(manga.id, false))
                     }
                 } catch (e: CancellationException) { throw e }

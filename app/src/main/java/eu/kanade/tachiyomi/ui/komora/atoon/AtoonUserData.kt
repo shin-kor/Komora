@@ -73,6 +73,11 @@ internal object AtoonUserData {
             loaded = true
         }
     } }
+    suspend fun seedWork(context: Context, manga: Manga) = withContext(Dispatchers.IO) { lock.withLock {
+        val db = AtoonRepository.get(context).db
+        db.seedMangaUsers(listOf(manga.id to manga.url))
+        mangaWorks.value = db.mangaUserData()
+    } }
     suspend fun preference(context: Context, kind: String, display: String, color: Int?) = withContext(Dispatchers.IO) { lock.withLock {
         val db = AtoonRepository.get(context).db
         db.setPreference(kind, display, color)
@@ -102,9 +107,9 @@ internal object AtoonUserData {
         mangaWorks.value = db.mangaUserData()
     } }
     suspend fun read(context: Context, id: String) = withContext(Dispatchers.IO) { lock.withLock {
-        val manga = Injekt.get<MangaRepository>().getMangaByUrlAndSourceId(id, AtoonSource.ID)
-        if (manga?.favorite != true) return@withLock
+        val manga = AtoonLibraryRepository.owner(id) ?: return@withLock
         val db = AtoonRepository.get(context).db
+        db.seedMangaUsers(listOf(manga.id to manga.url))
         db.recordRead(manga.id, id)
         works.value = db.userData()
         mangaWorks.value = db.mangaUserData()

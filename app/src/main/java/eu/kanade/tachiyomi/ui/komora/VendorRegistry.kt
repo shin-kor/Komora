@@ -32,6 +32,7 @@ internal interface VendorAdapter {
     val directLibraryIdentity: Boolean get() = false
     suspend fun libraryIds(context: Context, library: List<LibraryManga>): Set<Long> = emptySet()
     val home: (() -> Screen)? get() = null
+    fun libraryWork(manga: Manga): Screen? = null
     val coverTheme: Boolean get() = true
     val authorContent: (@Composable (String, (String) -> Unit) -> Unit)? get() = null
     val recordsReads: Boolean get() = false
@@ -41,6 +42,7 @@ internal interface VendorAdapter {
     fun detail(context: Context, manga: Manga, navigator: Navigator): VendorDetail = VendorDetail()
     suspend fun coverFile(context: Context, cover: MangaCover): File? = null
     suspend fun recordRead(context: Context, manga: Manga) {}
+    suspend fun recordChapterRead(context: Context, manga: Manga, chapterUrl: String) = recordRead(context, manga)
 }
 
 private object DefaultVendor : VendorAdapter {
@@ -54,6 +56,10 @@ internal object VendorRegistry {
     fun isCustomSource(sourceId: Long): Boolean = adapters.any { it.source?.id == sourceId }
     fun resolve(sourceId: Long): VendorAdapter = adapters.firstOrNull { it.source?.id == sourceId } ?: DefaultVendor
     fun initialize(application: Application) { adapters.forEach { it.initialize(application) } }
+    suspend fun libraryScreen(mangaId: Long): Screen {
+        val manga = Injekt.get<tachiyomi.domain.manga.repository.MangaRepository>().getMangaById(mangaId)
+        return resolve(manga.source).libraryWork(manga) ?: eu.kanade.tachiyomi.ui.manga.MangaScreen(mangaId)
+    }
     suspend fun filterLibrary(context: Context, library: List<LibraryManga>, sourceFilter: Long?, selected: Set<String>): List<LibraryManga> {
         if (sourceFilter != null) return library.filter { it.manga.source == sourceFilter }
         if (selected == allKeys) return library
@@ -75,15 +81,17 @@ internal class VendorReaderSession {
     fun onPage(manga: Manga?, page: ReaderPage, incognito: Boolean, savedState: SavedStateHandle, scope: CoroutineScope) {
         if (manga == null || !manga.favorite || incognito) return
         val adapter = VendorRegistry.resolve(manga.source)
-        if (savedState.get<Boolean>(adapter.readerCountKey) == true) return
         if (!adapter.recordsReads) return
+        val chapter = page.chapter.chapter
+        val key = "${adapter.readerCountKey}_${chapter.id}"
+        if (savedState.get<Boolean>(key) == true) return
         job?.cancel()
         job = scope.launch {
             page.statusFlow.first { it == Page.State.Ready }
-            if (savedState.get<Boolean>(adapter.readerCountKey) != true) {
-                savedState[adapter.readerCountKey] = true
+            if (savedState.get<Boolean>(key) != true) {
                 withContext(NonCancellable) {
-                    adapter.recordRead(Injekt.get<Application>(), manga)
+                    adapter.recordChapterRead(Injekt.get<Application>(), manga, chapter.url)
+                    savedState[key] = true
                 }
             }
         }
