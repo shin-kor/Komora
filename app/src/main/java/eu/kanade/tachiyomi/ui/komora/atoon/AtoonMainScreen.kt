@@ -126,6 +126,7 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
         LaunchedEffect(Unit) { AtoonUserData.load(context) }
         val state = rememberLazyListState(if (runtime.rows.isEmpty()) 0 else savedIndex, if (runtime.rows.isEmpty()) 0 else savedOffset)
         var previewComic by remember { mutableStateOf<AtoonComic?>(null) }
+        var detailComic by remember { mutableStateOf<AtoonComic?>(null) }
         val isLatest = searchKind == null && searchValue.isNullOrBlank()
         val cache = remember { context.getSharedPreferences("atoon-latest-list", 0) }
         var initialized by remember { mutableStateOf(!isLatest) }
@@ -369,6 +370,9 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
                 confirmButton = { TextButton(onClick = { error = null }) { Text("확인") } })
         }
 
+        detailComic?.let { comic ->
+            AtoonOriginalDialog(comic) { detailComic = null }
+        }
         previewComic?.let { comic ->
             AtoonPreviewDialog(repo, comic, runtime.coverGeneration) { previewComic = null }
         }
@@ -401,6 +405,7 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
                             AtoonComicItem(
                                 repo = repo, comic = comic, coverWidth = coverWidth, preferences = preferences,
                                 onOpen = { openComic(comic) }, onPreview = { previewComic = comic },
+                                onDetail = { detailComic = comic },
                                 onArtist = { navigator.push(AtoonMainScreen("artist", it)) },
                                 onTag = { navigator.push(AtoonMainScreen("tag", it)) },
                                 onPreference = { kind, value -> editPreference = kind to value },
