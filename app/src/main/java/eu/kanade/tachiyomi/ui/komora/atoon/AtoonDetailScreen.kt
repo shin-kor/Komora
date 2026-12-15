@@ -56,7 +56,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
@@ -195,7 +194,7 @@ internal fun AtoonPreviewDialog(
                             val availableHeight = maxHeight
                             val labelHeight = 26.dp
                             val imageHeight = (availableHeight - labelHeight).coerceAtLeast(1.dp)
-                            val imageSpacing = with(LocalDensity.current) { 1.toDp() }
+                            val imageSpacing = 3.dp
                             LazyRow(
                                 modifier = Modifier.fillMaxSize(),
                                 horizontalArrangement = Arrangement.spacedBy(imageSpacing),
