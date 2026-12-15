@@ -163,6 +163,7 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
         setupNotificationChannels()
 
         ProcessLifecycleOwner.get().lifecycle.addObserver(this)
+        eu.kanade.tachiyomi.ui.komora.atoon.AtoonPerformance.initialize(this)
 
         val scope = ProcessLifecycleOwner.get().lifecycleScope
 

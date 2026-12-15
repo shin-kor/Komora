@@ -204,6 +204,7 @@ internal object AtoonReaderPages {
     ): T = renderLock.withLock {
         withContext(Dispatchers.Main) {
             val webView = WebView(Injekt.get<Application>())
+            AtoonPerformance.viewOpened()
             try {
                 webView.settings.javaScriptEnabled = true
                 webView.settings.domStorageEnabled = true
@@ -258,7 +259,7 @@ internal object AtoonReaderPages {
                 }
             } finally {
                 webView.stopLoading()
-                webView.destroy()
+                try { webView.destroy() } finally { AtoonPerformance.viewClosed() }
             }
         }
     }

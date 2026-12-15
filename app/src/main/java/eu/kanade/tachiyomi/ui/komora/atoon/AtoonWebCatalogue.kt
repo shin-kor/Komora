@@ -22,6 +22,7 @@ internal object AtoonWebCatalogue {
     suspend fun load(url: String, detail: Boolean = false): Result = withContext(Dispatchers.Main) {
         val expected = checkNotNull(url.toHttpUrlOrNull())
         val webView = WebView(Injekt.get<Application>())
+        AtoonPerformance.viewOpened()
         try {
             webView.settings.javaScriptEnabled = true
             webView.settings.domStorageEnabled = true
@@ -86,7 +87,7 @@ internal object AtoonWebCatalogue {
             }
         } finally {
             webView.stopLoading()
-            webView.destroy()
+            try { webView.destroy() } finally { AtoonPerformance.viewClosed() }
         }
     }
 

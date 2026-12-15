@@ -45,7 +45,8 @@ internal class AtoonCatalogueProvider(override val baseUrl: String) : AtoonProvi
             .apply { if (referrer != null) header("Referer", referrer) }
             .build()
         AtoonDiagnostics.add("Image GET: $target (OkHttp); Referer: $referrer")
-        return client.newCall(request).execute().use { response ->
+        AtoonPerformance.request()
+        return try { client.newCall(request).execute().use { response ->
             AtoonDiagnostics.add("Image HTTP ${response.code}; final URL: ${response.request.url}; content-type: ${response.header("Content-Type")}")
             AtoonDiagnostics.add("Image request Accept: ${response.request.header("Accept")}; Referer: ${response.request.header("Referer")}; User-Agent: ${response.request.header("User-Agent")}; protocol: ${response.protocol}")
             if (!response.isSuccessful) {
@@ -63,7 +64,8 @@ internal class AtoonCatalogueProvider(override val baseUrl: String) : AtoonProvi
             AtoonDiagnostics.add("Image bytes: ${bytes.size}; dimensions: ${options.outWidth}x${options.outHeight}; format: ${options.outMimeType}")
             check(options.outWidth > 0 && options.outHeight > 0) { "Image format or data invalid" }
             bytes
-        }
+        } } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { AtoonPerformance.failure(); throw e }
     }
 
     internal fun parse(html: String, pageUrl: String): AtoonMainPage {

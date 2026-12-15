@@ -141,7 +141,9 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
                 val completed = mutableSetOf<String>()
                 val attempts = mutableMapOf<String, Long>()
                 while (currentCoroutineContext().isActive) {
+                    if (AtoonPerformance.underPressure()) { delay(1000); continue }
                     val rows = latestRows
+                    if (AtoonPerformance.enabled.value) AtoonPerformance.queue((rows.size - completed.size).coerceAtLeast(0))
                     val first = state.firstVisibleItemIndex
                     val last = state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: first
                     val selected = selectedPreview?.let { c -> rows.indexOfFirst { it.toonId == c.toonId } } ?: -1
@@ -153,6 +155,7 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
                     // Round-robin: prepare the first image of every nearby work before later pages.
                     for (pageIndex in 0 until 5) {
                         for (comic in candidates) {
+                            if (AtoonPerformance.underPressure()) break
                             if (state.firstVisibleItemIndex != first || latestRows !== rows || selectedPreview?.toonId != (if (selected >= 0) rows.getOrNull(selected)?.toonId else null)) break
                             if (latestBusy && pageIndex > 0) break
                             try {
@@ -166,7 +169,7 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
                             catch (e: Exception) { AtoonDiagnostics.add("Nearby preview failed: ${e.message}") }
                         }
                     }
-                    if (selectedPreview == null && !latestBusy) {
+                    if (selectedPreview == null && !latestBusy && !AtoonPerformance.underPressure()) {
                         val now = android.os.SystemClock.elapsedRealtime()
                         val next = (near + rows).firstOrNull { it.toonId !in completed && now - (attempts[it.toonId] ?: -60_000L) >= 30_000L }
                         if (next != null) {

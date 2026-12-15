@@ -137,6 +137,7 @@ internal fun AtoonPreviewDialog(
     var samples by remember(comic.toonId, generation) { mutableStateOf(ready?.let { repo.previewSamples(it) }.orEmpty()) }
     var error by remember(comic.toonId, generation) { mutableStateOf<String?>(null) }
     var retry by remember { mutableStateOf(0) }
+    var measured by remember(comic.toonId, retry) { mutableStateOf(false) }
     LaunchedEffect(comic.toonId, generation, retry) {
         error = null
         if (retry > 0) detail = null
@@ -184,7 +185,9 @@ internal fun AtoonPreviewDialog(
                                 }
                                 val image = bitmap
                                 LaunchedEffect(image) {
-                                    if (image != null && page.index == samples.firstOrNull()?.index) {
+                                    if (image != null && page.index == samples.firstOrNull()?.index && !measured) {
+                                        measured = true
+                                        AtoonPerformance.preview(SystemClock.elapsedRealtime() - started)
                                         AtoonDiagnostics.add("Preview first bitmap: ${SystemClock.elapsedRealtime() - started} ms")
                                     }
                                 }
