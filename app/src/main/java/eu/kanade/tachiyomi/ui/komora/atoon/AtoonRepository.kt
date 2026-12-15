@@ -158,6 +158,7 @@ internal class AtoonRepository private constructor(private val context: Context)
         if (provider?.baseUrl != configured) installProvider(AtoonCatalogueProvider(configured))
         val page = checkNotNull(provider) { "Atoon 사이트 연동 준비 중" }.main(query, cursor)
         db.putComics(page.comics)
+        page.comics.forEach { comic -> comic.pageCount?.let { rememberPageCount(comic.toonId, it) } }
         maintenanceLock.withLock {
             val now = System.currentTimeMillis()
             if (now - prefs.getLong("last_maintenance", 0L) >= 24 * 60 * 60 * 1000L) {
@@ -180,7 +181,7 @@ internal class AtoonRepository private constructor(private val context: Context)
 
     @Synchronized
     fun rememberPageCount(id: String, count: Int) {
-        if (count !in 1..5000) return
+        if (count !in 1..5000 || knownPageCount(id) == count) return
         val editor = pageCountPrefs.edit()
         if (pageCountPrefs.all.size >= 2000 && !pageCountPrefs.contains(id)) editor.clear()
         editor.putInt(id, count).apply()
@@ -202,6 +203,7 @@ internal class AtoonRepository private constructor(private val context: Context)
             }
             networkDetailSlots.withPermit { AtoonDetailLoader.load(comic) }.also {
                 db.putWorkDetail(it)
+                it.comic.pageCount?.let { count -> rememberPageCount(comic.toonId, count) }
                 synchronized(workDetails) { workDetails[key] = it }
             }
         }
