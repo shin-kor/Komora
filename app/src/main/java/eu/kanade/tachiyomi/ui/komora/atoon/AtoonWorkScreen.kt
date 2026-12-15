@@ -167,6 +167,7 @@ internal class AtoonWorkScreen(private val mangaId: Long) : Screen() {
                             val value = users[comic.toonId] ?: entry.user
                             AtoonComicItem(
                                 repo = repo, comic = comic, coverWidth = width, preferences = preferences,
+                                fullTitle = true,
                                 title = aliases[chapter.url]?.takeIf { it.isNotBlank() } ?: comic.chapterName,
                                 onOpen = open, onPreview = { preview = comic },
                                 onArtist = { navigator.push(AtoonMainScreen("artist", it)) },
