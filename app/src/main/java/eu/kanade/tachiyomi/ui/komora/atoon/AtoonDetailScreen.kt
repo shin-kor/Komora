@@ -183,6 +183,11 @@ internal fun AtoonPreviewDialog(
                                     }
                                 }
                                 val image = bitmap
+                                LaunchedEffect(image) {
+                                    if (image != null && page.index == samples.firstOrNull()?.index) {
+                                        AtoonDiagnostics.add("Preview first bitmap: ${SystemClock.elapsedRealtime() - started} ms")
+                                    }
+                                }
                                 if (image != null) {
                                     Image(image.asImageBitmap(), contentDescription = "미리보기",
                                         modifier = Modifier.fillMaxWidth().height(240.dp), contentScale = ContentScale.Fit)

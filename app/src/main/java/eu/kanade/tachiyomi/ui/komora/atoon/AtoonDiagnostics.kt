@@ -12,6 +12,7 @@ internal object AtoonDiagnostics {
 
     @Synchronized
     fun add(message: String) {
+        if (message.startsWith("Image cache hit:") || message.startsWith("Cover displayed:")) return
         val time = SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date())
         mutable.value = (mutable.value + "[$time] $message\n").takeLast(40000)
     }

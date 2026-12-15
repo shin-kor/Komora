@@ -154,6 +154,7 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
     fun cacheRows(): List<CacheRow> = readableDatabase.rawQuery("SELECT key,toon_id,kind,bytes FROM cache ORDER BY accessed ASC", null).use { c ->
         buildList { while (c.moveToNext()) add(CacheRow(c.getString(0), c.getString(1), c.getString(2), c.getLong(3))) }
     }
+    fun cacheBytes(): Long = readableDatabase.rawQuery("SELECT COALESCE(SUM(bytes), 0) FROM cache", null).use { c -> if (c.moveToFirst()) c.getLong(0) else 0L }
     fun touch(key: String) {
         writableDatabase.update("cache", ContentValues().apply { put("accessed", System.currentTimeMillis()) }, "key=?", arrayOf(key))
     }

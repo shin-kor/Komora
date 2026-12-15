@@ -39,8 +39,10 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.delay
+import androidx.compose.runtime.rememberUpdatedState
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
@@ -131,45 +133,53 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
         LaunchedEffect(Unit) {
             if (runtime.rows.isEmpty() || runtime.loadedBase != AtoonSettings.baseUrl(context)) fetch(true)
         }
-        val completed = remember(runtime.coverGeneration) { mutableSetOf<String>() }
-        LaunchedEffect(runtime.rows, runtime.coverGeneration, previewComic, busy, lifecycle) {
-            if (previewComic != null || busy) return@LaunchedEffect
+        val latestRows by rememberUpdatedState(runtime.rows)
+        val selectedPreview by rememberUpdatedState(previewComic)
+        val latestBusy by rememberUpdatedState(busy)
+        LaunchedEffect(runtime.coverGeneration, lifecycle) {
             lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                for (comic in runtime.rows) {
-                    if (comic.toonId in completed) continue
-                    try {
-                        comic.coverUrl?.let { repo.cachedImage(comic, it, "cover", emptySet()) }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        AtoonDiagnostics.add("Cover prefetch failed: ${comic.toonId}; ${e.message}")
-                    }
-                    repo.prefetchPreviews(comic)
-                    completed.add(comic.toonId)
-                }
-            }
-        }
-        LaunchedEffect(state, runtime.rows, previewComic, busy, lifecycle) {
-            if (previewComic != null || busy) return@LaunchedEffect
-            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                snapshotFlow {
+                val completed = mutableSetOf<String>()
+                val attempts = mutableMapOf<String, Long>()
+                while (currentCoroutineContext().isActive) {
+                    val rows = latestRows
                     val first = state.firstVisibleItemIndex
                     val last = state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: first
-                    first to last
-                }.collectLatest { (first, last) ->
-                    delay(150)
-                    val indices = (first..last).toList() + listOf(first - 1, last + 1)
-                    for (index in indices.distinct()) {
-                        val comic = runtime.rows.getOrNull(index) ?: continue
-                        try {
-                            val detail = repo.workDetail(comic)
-                            for (sample in repo.previewSamples(detail)) repo.decodePreview(detail.comic, sample.url)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            AtoonDiagnostics.add("Preview decode failed: ${e.message}")
+                    val selected = selectedPreview?.let { c -> rows.indexOfFirst { it.toonId == c.toonId } } ?: -1
+                    val anchor = if (selected >= 0) selected else first
+                    val near = (listOf(anchor + 1, anchor, anchor - 1) + (first..last).toList() + listOf(last + 1))
+                        .distinct().mapNotNull { rows.getOrNull(it) }
+                    val candidates = near.filter { it.toonId != selectedPreview?.toonId }
+                    var didWork = false
+                    // Round-robin: prepare the first image of every nearby work before later pages.
+                    for (pageIndex in 0 until 5) {
+                        for (comic in candidates) {
+                            if (state.firstVisibleItemIndex != first || latestRows !== rows || selectedPreview?.toonId != (if (selected >= 0) rows.getOrNull(selected)?.toonId else null)) break
+                            if (latestBusy && pageIndex > 0) break
+                            try {
+                                val detail = repo.workDetail(comic)
+                                val sample = repo.previewSamples(detail).getOrNull(pageIndex) ?: continue
+                                if (repo.readyBitmap(detail.comic, sample.url) == null) {
+                                    repo.decodePreview(detail.comic, sample.url)
+                                    didWork = true
+                                }
+                            } catch (e: CancellationException) { throw e }
+                            catch (e: Exception) { AtoonDiagnostics.add("Nearby preview failed: ${e.message}") }
                         }
                     }
+                    if (selectedPreview == null && !latestBusy) {
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        val next = (near + rows).firstOrNull { it.toonId !in completed && now - (attempts[it.toonId] ?: -60_000L) >= 30_000L }
+                        if (next != null) {
+                            attempts[next.toonId] = now
+                            try {
+                                next.coverUrl?.let { repo.cachedImage(next, it, "cover", emptySet()) }
+                                if (repo.prefetchPreviews(next)) completed.add(next.toonId)
+                            } catch (e: CancellationException) { throw e }
+                            catch (e: Exception) { AtoonDiagnostics.add("Background preview failed: ${e.message}") }
+                            didWork = true
+                        }
+                    }
+                    delay(if (didWork) 300L else 1000L)
                 }
             }
         }
