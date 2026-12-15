@@ -32,16 +32,10 @@ internal data class AtoonImage(
     val url: String,
 )
 
-internal data class AtoonDetailPage(
-    val images: List<AtoonImage>,
-    val next: String?,
-)
-
 // The implementation will own the actual URL, cookies, pagination and HTML selectors.
 internal interface AtoonProvider {
     val baseUrl: String
     suspend fun main(query: AtoonQuery, cursor: String?): AtoonMainPage
-    suspend fun detail(comic: AtoonComic, cursor: String?): AtoonDetailPage
     suspend fun image(url: String, referer: String): ByteArray
 }
 

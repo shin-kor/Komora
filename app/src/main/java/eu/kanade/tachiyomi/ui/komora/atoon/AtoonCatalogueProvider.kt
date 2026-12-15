@@ -31,9 +31,6 @@ internal class AtoonCatalogueProvider(override val baseUrl: String) : AtoonProvi
         return result
     }
 
-    override suspend fun detail(comic: AtoonComic, cursor: String?): AtoonDetailPage =
-        error("상세 페이지 연동 준비 중")
-
     override suspend fun image(url: String, referer: String): ByteArray {
         val target = checkNotNull(url.toHttpUrlOrNull()) { "Invalid image URL" }
         require(target.isHttps) { "HTTPS image URL required" }

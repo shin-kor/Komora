@@ -26,7 +26,6 @@ import java.security.MessageDigest
 
 internal class AtoonRepository private constructor(private val context: Context) {
     internal val db = AtoonDatabase(context)
-    private val detailLock = Mutex()
     private val imageLock = Mutex()
     private val downloads = Semaphore(3)
     private val previewDownloads = Semaphore(1)
@@ -190,32 +189,6 @@ internal class AtoonRepository private constructor(private val context: Context)
                 synchronized(workDetails) { workDetails[key] = it }
             }
         }
-    }
-
-    suspend fun images(comic: AtoonComic): List<AtoonImage> = withContext(Dispatchers.IO) {
-        detailLock.withLock {
-            db.images(comic.toonId)?.let { return@withLock it }
-            val adapter = checkNotNull(provider) { "Atoon 사이트 연동 준비 중" }
-            val pages = mutableListOf<AtoonImage>()
-            val visited = mutableSetOf<String?>()
-            var next: String? = null
-            do {
-                check(visited.add(next) && visited.size <= 500) { "상세 페이지 반복 또는 제한 초과" }
-                val result = adapter.detail(comic, next)
-                pages += result.images
-                next = result.next
-            } while (next != null)
-            val ordered = pages.distinctBy { it.index }.sortedBy { it.index }
-            check(ordered.isNotEmpty()) { "이미지가 없습니다." }
-            db.putImages(comic.toonId, ordered)
-            ordered
-        }
-    }
-
-    suspend fun samples(comic: AtoonComic): List<AtoonImage> = withContext(Dispatchers.IO) {
-        val all = images(comic)
-        val selected = db.sampleIndices(comic.toonId).toSet()
-        all.filter { it.index in selected }
     }
 
     fun previewSamples(detail: AtoonWorkDetail): List<AtoonImage> {

@@ -7,6 +7,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -50,14 +57,22 @@ internal class AtoonHomeScreen : Screen() {
         val scope = rememberCoroutineScope()
         var showSettings by remember { mutableStateOf(false) }
         val tabs: @Composable () -> Unit = {
-            TabRow(selectedTabIndex = tab) {
-                Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("서재") })
-                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("최신목록") })
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(4.dp)) {
+                listOf("서재", "최신목록").forEachIndexed { index, title ->
+                    val selected = tab == index
+                    Tab(selected = selected, onClick = { tab = index },
+                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(if (selected) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant),
+                        selectedContentColor = MaterialTheme.colorScheme.onSurface,
+                        unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = { Text(title, fontWeight = if (selected) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.Normal) })
+                }
             }
         }
         val users by AtoonUserData.works.collectAsState()
         var sort by rememberSaveable { mutableStateOf(0) }
         androidx.compose.runtime.LaunchedEffect(Unit) { AtoonUserData.load(context) }
+        val holder = rememberSaveableStateHolder()
+        holder.SaveableStateProvider(tab) {
         if (tab == 1) {
             latest.LatestContent(topTabs = tabs)
         } else {
@@ -125,6 +140,7 @@ internal class AtoonHomeScreen : Screen() {
                             ) }
                         }
                     }
+        }
         }
         when (val dialog = state.dialog) {
             is LibraryScreenModel.Dialog.ChangeCategory -> eu.kanade.presentation.category.components.ChangeCategoryDialog(initialSelection = dialog.initialSelection, onDismissRequest = model::closeDialog, onEditCategories = { navigator.push(eu.kanade.tachiyomi.ui.category.CategoryScreen()) }, onConfirm = { include, exclude -> model.clearSelection(); model.setMangaCategories(dialog.manga, include, exclude) })

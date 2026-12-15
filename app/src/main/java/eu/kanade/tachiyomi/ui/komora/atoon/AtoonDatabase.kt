@@ -6,12 +6,9 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import org.json.JSONArray
 
-internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komora-atoon.db", null, 5) {
+internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komora-atoon.db", null, 6) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE comic (id TEXT PRIMARY KEY, url TEXT NOT NULL, title TEXT NOT NULL, cover TEXT, authors TEXT NOT NULL, tags TEXT NOT NULL, language TEXT NOT NULL, category TEXT NOT NULL, date TEXT NOT NULL, seen INTEGER NOT NULL DEFAULT 0)")
-        db.execSQL("CREATE TABLE image (toon_id TEXT NOT NULL, idx INTEGER NOT NULL, url TEXT NOT NULL, PRIMARY KEY(toon_id, idx))")
-        db.execSQL("CREATE TABLE sample (toon_id TEXT NOT NULL, idx INTEGER NOT NULL, PRIMARY KEY(toon_id, idx))")
-        db.execSQL("CREATE TABLE detail_complete (toon_id TEXT PRIMARY KEY)")
         db.execSQL("CREATE TABLE cache (key TEXT PRIMARY KEY, toon_id TEXT NOT NULL, kind TEXT NOT NULL, bytes INTEGER NOT NULL, accessed INTEGER NOT NULL)")
         db.execSQL("CREATE INDEX cache_access ON cache(accessed)")
         createDetailTable(db)
@@ -122,6 +119,17 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
                 }
             }
         }
+        if (oldVersion < 6) {
+            db.execSQL("DROP TABLE IF EXISTS image")
+            db.execSQL("DROP TABLE IF EXISTS sample")
+            db.execSQL("DROP TABLE IF EXISTS detail_complete")
+        }
+    }
+
+    fun allTags(): List<AtoonStoredTag> = readableDatabase.rawQuery("SELECT namespace,name,display_name,search_value,last_seen FROM tag ORDER BY name COLLATE NOCASE,namespace", null).use { cursor ->
+        buildList {
+            while (cursor.moveToNext()) add(AtoonStoredTag(cursor.getString(0), cursor.getString(1), cursor.getString(2), cursor.getString(3), cursor.getLong(4)))
+        }
     }
 
     fun getWorkDetail(comic: AtoonComic): AtoonWorkDetail? {
@@ -209,45 +217,10 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
             for (id in expired) {
                 db.delete("work_detail", "toon_id=?", arrayOf(id))
                 db.delete("comic", "id=?", arrayOf(id))
-                db.delete("image", "toon_id=?", arrayOf(id))
-                db.delete("sample", "toon_id=?", arrayOf(id))
-                db.delete("detail_complete", "toon_id=?", arrayOf(id))
             }
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
     }
-
-    fun images(id: String): List<AtoonImage>? {
-        val complete = readableDatabase.rawQuery("SELECT 1 FROM detail_complete WHERE toon_id=?", arrayOf(id)).use { it.moveToFirst() }
-        if (!complete) return null
-        return readableDatabase.rawQuery("SELECT idx,url FROM image WHERE toon_id=? ORDER BY idx", arrayOf(id)).use { c ->
-            buildList { while (c.moveToNext()) add(AtoonImage(c.getInt(0), c.getString(1))) }
-        }
-    }
-
-    fun putImages(id: String, images: List<AtoonImage>) {
-        val db = writableDatabase
-        db.beginTransaction()
-        try {
-            db.delete("image", "toon_id=?", arrayOf(id))
-            images.forEach { image ->
-                db.insertOrThrow("image", null, ContentValues().apply { put("toon_id", id); put("idx", image.index); put("url", image.url) })
-            }
-            db.insertWithOnConflict("detail_complete", null, ContentValues().apply { put("toon_id", id) }, SQLiteDatabase.CONFLICT_REPLACE)
-            val selected = sampleIndices(id)
-            if (selected.isEmpty()) {
-                images.shuffled().take(3).forEach { image ->
-                    db.insertOrThrow("sample", null, ContentValues().apply { put("toon_id", id); put("idx", image.index) })
-                }
-            }
-            db.setTransactionSuccessful()
-        } finally { db.endTransaction() }
-    }
-
-    fun sampleIndices(id: String): List<Int> =
-        readableDatabase.rawQuery("SELECT idx FROM sample WHERE toon_id=? ORDER BY idx", arrayOf(id)).use { c ->
-            buildList { while (c.moveToNext()) add(c.getInt(0)) }
-        }
 
     data class CacheRow(val key: String, val toonId: String, val kind: String, val bytes: Long)
     fun cacheRows(): List<CacheRow> = readableDatabase.rawQuery("SELECT key,toon_id,kind,bytes FROM cache ORDER BY accessed ASC", null).use { c ->

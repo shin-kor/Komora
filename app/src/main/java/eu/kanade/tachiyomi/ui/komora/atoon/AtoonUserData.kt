@@ -4,6 +4,12 @@ import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.Surface
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -112,7 +118,7 @@ internal fun AtoonPreferenceDialog(kind: String, display: String, onDismiss: () 
 }
 
 @Composable
-internal fun AtoonRatingControl(manga: Manga) {
+internal fun AtoonRatingControl(manga: Manga, detailed: Boolean = false) {
     if (manga.source != AtoonSource.ID || !manga.favorite) return
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -120,8 +126,25 @@ internal fun AtoonRatingControl(manga: Manga) {
     LaunchedEffect(Unit) { AtoonUserData.load(context) }
     val value = values[manga.url] ?: AtoonWorkUser()
     var show by remember(manga.id) { mutableStateOf(false) }
-    Text("읽음 ${value.reads}회 · ${value.rating?.let { "★ $it/5" } ?: "미평가"}",
-        modifier = Modifier.clickable { show = true }.padding(4.dp), style = MaterialTheme.typography.labelSmall)
+    if (detailed) {
+        Surface(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("열람 횟수", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("${value.reads}회", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
+                }
+                Column(Modifier.weight(1f).clickable { show = true }) {
+                    Text("내 별점", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text((1..5).joinToString("") { if (it <= (value.rating ?: 0)) "★" else "☆" }, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+                    Text(value.rating?.let { "$it / 5 · 수정" } ?: "평가하기", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    } else {
+        Surface(modifier = Modifier.clickable { show = true }, shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+            Text("${value.reads}회 · ${value.rating?.let { "★$it" } ?: "☆"}", modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
     if (show) AlertDialog(onDismissRequest = { show = false }, title = { Text("별점") }, text = {
         Row { (1..5).forEach { n -> TextButton(onClick = { scope.launch { AtoonUserData.rating(context, manga.url, n); show = false } }, contentPadding = PaddingValues(2.dp)) { Text(if (n <= (value.rating ?: 0)) "★" else "☆") } } }
     }, confirmButton = { TextButton(onClick = { scope.launch { AtoonUserData.rating(context, manga.url, null); show = false } }) { Text("미평가") } },

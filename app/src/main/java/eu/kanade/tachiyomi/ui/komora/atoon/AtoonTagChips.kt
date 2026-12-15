@@ -24,8 +24,10 @@ internal fun AtoonTagChips(tags: List<String>, preferences: List<AtoonPreference
     if (tags.isEmpty()) return
     var expanded by remember(tags) { mutableStateOf(false) }
     val shape = RoundedCornerShape(6.dp)
+    val preferredNames = remember(preferences) { preferences.filter { it.kind == "tag" }.map { it.name }.toSet() }
+    val ordered = remember(tags, preferredNames) { tags.sortedByDescending { AtoonUserData.key(it) in preferredNames } }
     Layout(content = {
-        tags.forEach { tag ->
+        ordered.forEach { tag ->
             val preferred = preferences.firstOrNull { it.kind == "tag" && it.name == AtoonUserData.key(tag) }
             Text(tag, Modifier.clip(shape).background(preferred?.let { Color(it.color).copy(alpha = 0.20f) } ?: MaterialTheme.colorScheme.secondaryContainer)
                 .combinedClickable(onClick = { onClick(tag) }, onLongClick = { onLongClick(tag) }).padding(horizontal = 6.dp, vertical = 3.dp),

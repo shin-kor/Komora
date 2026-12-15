@@ -17,6 +17,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
@@ -232,6 +235,12 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
                 }
             }
         }
+        androidx.compose.runtime.DisposableEffect(state) {
+            onDispose {
+                savedIndex = state.firstVisibleItemIndex
+                savedOffset = state.firstVisibleItemScrollOffset
+            }
+        }
         LaunchedEffect(state) {
             snapshotFlow { state.firstVisibleItemIndex to state.firstVisibleItemScrollOffset }.collect { (index, offset) ->
                 savedIndex = index
@@ -270,7 +279,9 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
             topTabs?.invoke()
             }
         }) { padding ->
-            Column(Modifier.fillMaxSize().padding(padding)) {
+            BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
+                val coverWidth = (maxWidth * 0.36f).coerceIn(110.dp, 160.dp)
+                Column(Modifier.fillMaxSize()) {
                     LazyColumn(state = state, modifier = Modifier.weight(1f)) {
                         items(runtime.rows, key = { it.toonId }) { comic ->
                             Row(
@@ -296,7 +307,7 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
                                 AsyncImage(
                                     model = cover,
                                     contentDescription = "표지",
-                                    modifier = Modifier.width(110.dp).height(165.dp).clip(RoundedCornerShape(4.dp))
+                                    modifier = Modifier.width(coverWidth).height(coverWidth * 1.5f).clip(RoundedCornerShape(4.dp))
                                         .combinedClickable(
                                             onClick = { openComic(comic) },
                                             onLongClick = { previewComic = comic },
@@ -313,7 +324,10 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
                                 Column(Modifier.weight(1f).combinedClickable(onClick = { openComic(comic) })) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(comic.title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                        TextButton(enabled = !favoriteBusy, onClick = { if (comic.toonId in favoriteIds) removeComic = comic else changeFavorite(comic, true) }) { Text(if (comic.toonId in favoriteIds) "✓ 서재" else "+ 서재") }
+                                        IconButton(enabled = !favoriteBusy, onClick = { if (comic.toonId in favoriteIds) removeComic = comic else changeFavorite(comic, true) }) {
+                                            val added = comic.toonId in favoriteIds
+                                            Icon(if (added) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, contentDescription = if (added) "서재에서 제거" else "서재에 추가", tint = if (added) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
                                     }
                                     comic.authors.forEach { author ->
                                         Text(author, modifier = Modifier.combinedClickable(onClick = { navigator.push(AtoonMainScreen("artist", author)) }, onLongClick = { editPreference = "artist" to author }), style = MaterialTheme.typography.bodyMedium, color = preferences.firstOrNull { it.kind == "artist" && it.name == AtoonUserData.key(author) }?.let { Color(it.color) } ?: MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -322,11 +336,12 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
                                     AtoonTagChips(comic.tags, preferences, onLongClick = { editPreference = "tag" to it }) { tag -> navigator.push(AtoonMainScreen("tag", tag)) }
                                 }
                             }
-                            HorizontalDivider(modifier = Modifier.padding(start = 138.dp))
+                            HorizontalDivider(modifier = Modifier.padding(start = coverWidth + 28.dp))
                         }
                         if (!busy && runtime.rows.isEmpty()) item { Text("표시할 작품이 없습니다.", modifier = Modifier.padding(16.dp)) }
                         if (busy) item { Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
                     }
+                }
             }
         }
     }
