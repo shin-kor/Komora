@@ -34,6 +34,7 @@ import eu.kanade.tachiyomi.ui.manga.MangaScreen
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import kotlinx.coroutines.launch
 import tachiyomi.domain.category.model.Category
+import tachiyomi.domain.library.model.LibraryManga
 import tachiyomi.presentation.core.components.material.Scaffold
 
 internal class AtoonHomeScreen : Screen() {
@@ -82,7 +83,7 @@ internal class AtoonHomeScreen : Screen() {
                                 showPageTabs = state.showCategoryTabs,
                                 onChangeCurrentPage = model::updateActiveCategoryIndex,
                                 onClickManga = { navigator.push(MangaScreen(it)) },
-                                onContinueReadingClicked = { item ->
+                                onContinueReadingClicked = { item: LibraryManga ->
                                     scope.launch {
                                         val chapter = model.getNextUnreadChapter(item.manga)
                                         if (chapter != null) context.startActivity(ReaderActivity.newIntent(context, chapter.mangaId, chapter.id))
