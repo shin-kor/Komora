@@ -318,6 +318,7 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
                     language = obj.getString("language"),
                     category = obj.getString("category"),
                     date = obj.getString("date"),
+                    pageCount = obj.optInt("pageCount").takeIf { it in 1..5000 },
                 ), obj.getString("series"), obj.getString("group"), strings("characters"), previews)
             }.getOrNull()
         }
@@ -331,6 +332,7 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
             put("title", c.title); put("cover", c.coverUrl.orEmpty())
             put("authors", JSONArray(c.authors)); put("tags", JSONArray(c.tags))
             put("language", c.language); put("category", c.category); put("date", c.date)
+            c.pageCount?.let { put("pageCount", it) }
             put("series", detail.series); put("group", detail.group); put("characters", JSONArray(detail.characters))
             put("previews", JSONArray().apply {
                 detail.previews.forEach { image ->
