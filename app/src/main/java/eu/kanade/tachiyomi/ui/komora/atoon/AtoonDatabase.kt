@@ -40,7 +40,7 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
     private fun seedMangaUser(db: SQLiteDatabase, mangaId: Long, toonId: String) {
         db.execSQL(
             "INSERT OR IGNORE INTO manga_user(manga_id,read_count,rating) SELECT ?,COALESCE((SELECT read_count FROM comic_user WHERE toon_id=?),0),(SELECT rating FROM comic_user WHERE toon_id=?)",
-            arrayOf(mangaId, toonId, toonId),
+            arrayOf<Any>(mangaId, toonId, toonId),
         )
     }
 
