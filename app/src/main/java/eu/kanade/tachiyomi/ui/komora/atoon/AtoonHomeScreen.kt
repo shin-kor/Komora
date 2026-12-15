@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.ui.komora.atoon
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -53,6 +54,7 @@ internal class AtoonHomeScreen : Screen() {
         val model = rememberScreenModel { LibraryScreenModel(sourceFilter = AtoonSource.ID) }
         val settings = rememberScreenModel { LibrarySettingsScreenModel() }
         val state by model.state.collectAsState()
+        BackHandler(enabled = tab == 0 && state.selectionMode) { model.clearSelection() }
         val context = LocalContext.current
         val scope = rememberCoroutineScope()
         var showSettings by remember { mutableStateOf(false) }
@@ -105,7 +107,7 @@ internal class AtoonHomeScreen : Screen() {
         } else {
                     Scaffold(topBar = {
                         Column {
-                        AppBar(title = "Atoon", navigateUp = { navigator.pop() }, actions = {
+                        AppBar(title = "Atoon", navigateUp = { if (state.selectionMode) model.clearSelection() else navigator.pop() }, actions = {
                             TextButton(onClick = { showSettings = true }) { Text("서재 설정") }
                             TextButton(onClick = { navigator.push(AtoonLogScreen()) }) { Text("로그") }
                             TextButton(onClick = { navigator.push(AtoonSettingsScreen()) }) { Text("설정") }
