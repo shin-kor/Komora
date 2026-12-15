@@ -69,6 +69,7 @@ import tachiyomi.domain.manga.repository.MangaRepository
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.chapter.repository.ChapterRepository
 import tachiyomi.domain.chapter.model.Chapter
+import tachiyomi.domain.chapter.model.ChapterUpdate
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.io.File
@@ -83,7 +84,7 @@ internal suspend fun ensureAtoonChapter(comic: AtoonComic): Pair<Manga, Chapter>
     val owner = AtoonLibraryRepository.owner(comic.toonId)
     if (owner != null) {
         val existing = AtoonLibraryRepository.chapters(owner).single { it.url == comic.toonId }
-        return@withLock owner to existing
+        return@withLock owner to normalizeAtoonChapter(chapters, existing, comic.chapterName)
     }
     val manga = mangas.getMangaByUrlAndSourceId(comic.toonId, AtoonSource.ID)
         ?: mangas.insertNetworkManga(listOf(Manga.create().copy(
@@ -102,8 +103,14 @@ internal suspend fun ensureAtoonChapter(comic: AtoonComic): Pair<Manga, Chapter>
             chapterNumber = 1.0,
             dateFetch = System.currentTimeMillis(),
         ))).single()
-    manga to chapter
+    manga to normalizeAtoonChapter(chapters, chapter, comic.chapterName)
     }
+}
+
+internal suspend fun normalizeAtoonChapter(repository: ChapterRepository, chapter: Chapter, name: String): Chapter {
+    if (chapter.name == name) return chapter
+    repository.update(ChapterUpdate(id = chapter.id, name = name))
+    return chapter.copy(name = name)
 }
 
 @Composable
