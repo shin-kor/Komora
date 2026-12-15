@@ -687,6 +687,7 @@ private fun MangaScreenSmallImpl(
                             interval = state.manga.fetchInterval,
                             // KMK <--
                         )
+                        eu.kanade.tachiyomi.ui.komora.atoon.AtoonRatingControl(state.manga)
                     }
 
                     // SY -->
@@ -1148,6 +1149,7 @@ private fun MangaScreenLargeImpl(
                             interval = state.manga.fetchInterval,
                             // KMK <--
                         )
+                        eu.kanade.tachiyomi.ui.komora.atoon.AtoonRatingControl(state.manga)
                         // SY -->
                         metadataDescription?.invoke(
                             state,

@@ -28,6 +28,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.graphics.Color
+import tachiyomi.domain.manga.repository.MangaRepository
+import tachiyomi.domain.category.interactor.GetCategories
+import tachiyomi.domain.library.service.LibraryPreferences
+import eu.kanade.domain.manga.interactor.UpdateManga
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -81,13 +89,22 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
     override fun Content() = LatestContent()
 
     @Composable
-    fun LatestContent() {
+    fun LatestContent(topTabs: (@Composable () -> Unit)? = null) {
         val runtime = remember { runtimeState ?: RuntimeState().also { runtimeState = it } }
         val context = LocalContext.current
         val lifecycle = LocalLifecycleOwner.current.lifecycle
         val navigator = LocalNavigator.currentOrThrow
         val repo = remember { AtoonRepository.get(context) }
         val scope = rememberCoroutineScope()
+        val mangas = remember { Injekt.get<MangaRepository>() }
+        val favorites by remember { mangas.getFavoritesBySourceId(AtoonSource.ID) }.collectAsState(initial = emptyList())
+        val favoriteIds = remember(favorites) { favorites.map { it.url }.toSet() }
+        val preferences by AtoonUserData.preferences.collectAsState()
+        var editPreference by remember { mutableStateOf<Pair<String, String>?>(null) }
+        var removeComic by remember { mutableStateOf<AtoonComic?>(null) }
+        var chooseCategory by remember { mutableStateOf<Pair<AtoonComic, List<tachiyomi.domain.category.model.Category>>?>(null) }
+        var favoriteBusy by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) { AtoonUserData.load(context) }
         val state = rememberLazyListState(if (runtime.rows.isEmpty()) 0 else savedIndex, if (runtime.rows.isEmpty()) 0 else savedOffset)
         var previewComic by remember { mutableStateOf<AtoonComic?>(null) }
         var busy by remember { mutableStateOf(false) }
@@ -109,6 +126,32 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
                 } finally {
                     opening = false
                 }
+            }
+        }
+        fun changeFavorite(comic: AtoonComic, add: Boolean, category: Long? = null) {
+            if (favoriteBusy) return
+            favoriteBusy = true
+            scope.launch {
+                try {
+                    if (add) {
+                        val categories = Injekt.get<GetCategories>().await()
+                        val defaultId = Injekt.get<LibraryPreferences>().defaultCategory().get().toLong()
+                        val default = categories.firstOrNull { it.id == defaultId }
+                        if (category == null && default == null && defaultId != 0L && categories.isNotEmpty()) {
+                            chooseCategory = comic to categories
+                            return@launch
+                        }
+                        val (manga, _) = ensureAtoonChapter(comic)
+                        val selected = category ?: default?.id
+                        mangas.setMangaCategories(manga.id, listOfNotNull(selected?.takeIf { it != 0L }))
+                        check(Injekt.get<UpdateManga>().awaitUpdateFavorite(manga.id, true))
+                    } else {
+                        val manga = mangas.getMangaByUrlAndSourceId(comic.toonId, AtoonSource.ID) ?: return@launch
+                        check(Injekt.get<UpdateManga>().awaitUpdateFavorite(manga.id, false))
+                    }
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { error = e.message ?: "서재 변경 실패" }
+                finally { favoriteBusy = false }
             }
         }
         fun fetch(reset: Boolean) {
@@ -209,7 +252,11 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
         previewComic?.let { comic ->
             AtoonPreviewDialog(repo, comic, runtime.coverGeneration) { previewComic = null }
         }
+        editPreference?.let { (kind, display) -> AtoonPreferenceDialog(kind, display) { editPreference = null } }
+        removeComic?.let { comic -> AlertDialog(onDismissRequest = { removeComic = null }, title = { Text("서재에서 제거") }, text = { Text(comic.title) }, confirmButton = { TextButton(onClick = { removeComic = null; changeFavorite(comic, false) }) { Text("제거") } }, dismissButton = { TextButton(onClick = { removeComic = null }) { Text("취소") } }) }
+        chooseCategory?.let { (comic, categories) -> AlertDialog(onDismissRequest = { chooseCategory = null }, title = { Text("카테고리 선택") }, text = { Column { TextButton(onClick = { chooseCategory = null; changeFavorite(comic, true, 0L) }) { Text("기본") }; categories.filter { it.id != 0L }.forEach { category -> TextButton(onClick = { chooseCategory = null; changeFavorite(comic, true, category.id) }) { Text(category.name) } } } }, confirmButton = { TextButton(onClick = { chooseCategory = null }) { Text("취소") } }) }
         Scaffold(topBar = {
+            Column {
             AppBar(title = when (searchKind) { "artist" -> "작가: $searchValue"; "tag" -> "태그: $searchValue"; else -> "최신목록" }, navigateUp = { navigator.pop() }, actions = {
                 IconButton(enabled = !busy, onClick = { fetch(true) }) { Icon(Icons.Outlined.Refresh, "새로고침") }
                 TextButton(onClick = {
@@ -220,6 +267,8 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
                 TextButton(onClick = { navigator.push(AtoonLogScreen()) }) { Text("로그") }
                 IconButton(onClick = { navigator.push(AtoonSettingsScreen()) }) { Icon(Icons.Outlined.Settings, "설정") }
             })
+            topTabs?.invoke()
+            }
         }) { padding ->
             Column(Modifier.fillMaxSize().padding(padding)) {
                     LazyColumn(state = state, modifier = Modifier.weight(1f)) {
@@ -262,12 +311,15 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
                                     },
                                 )
                                 Column(Modifier.weight(1f).combinedClickable(onClick = { openComic(comic) })) {
-                                    Text(comic.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(comic.title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        TextButton(enabled = !favoriteBusy, onClick = { if (comic.toonId in favoriteIds) removeComic = comic else changeFavorite(comic, true) }) { Text(if (comic.toonId in favoriteIds) "✓ 서재" else "+ 서재") }
+                                    }
                                     comic.authors.forEach { author ->
-                                        Text(author, modifier = Modifier.clickable { navigator.push(AtoonMainScreen("artist", author)) }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(author, modifier = Modifier.combinedClickable(onClick = { navigator.push(AtoonMainScreen("artist", author)) }, onLongClick = { editPreference = "artist" to author }), style = MaterialTheme.typography.bodyMedium, color = preferences.firstOrNull { it.kind == "artist" && it.name == AtoonUserData.key(author) }?.let { Color(it.color) } ?: MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                     Text(listOf(comic.language, comic.category, comic.date).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
-                                    AtoonTagChips(comic.tags) { tag -> navigator.push(AtoonMainScreen("tag", tag)) }
+                                    AtoonTagChips(comic.tags, preferences, onLongClick = { editPreference = "tag" to it }) { tag -> navigator.push(AtoonMainScreen("tag", tag)) }
                                 }
                             }
                             HorizontalDivider(modifier = Modifier.padding(start = 138.dp))

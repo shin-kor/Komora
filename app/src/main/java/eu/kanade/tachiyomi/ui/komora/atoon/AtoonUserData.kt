@@ -1,0 +1,132 @@
+package eu.kanade.tachiyomi.ui.komora.atoon
+
+import android.content.Context
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import cafe.adriel.voyager.navigator.LocalNavigator
+import cafe.adriel.voyager.navigator.currentOrThrow
+import eu.kanade.presentation.components.AppBar
+import eu.kanade.presentation.util.Screen
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import tachiyomi.domain.manga.repository.MangaRepository
+import tachiyomi.domain.manga.model.Manga
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
+import tachiyomi.presentation.core.components.material.Scaffold
+
+internal val AtoonLibraryScope = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+internal data class AtoonPreference(val kind: String, val name: String, val display: String, val color: Int)
+internal data class AtoonWorkUser(val reads: Long = 0, val rating: Int? = null)
+
+internal object AtoonUserData {
+    val preferences = MutableStateFlow(emptyList<AtoonPreference>())
+    val works = MutableStateFlow(emptyMap<String, AtoonWorkUser>())
+    private val lock = Mutex()
+    fun key(value: String) = value.trim().lowercase(java.util.Locale.ROOT)
+    suspend fun load(context: Context) = withContext(Dispatchers.IO) { lock.withLock {
+        val db = AtoonRepository.get(context).db
+        preferences.value = db.preferences()
+        works.value = db.userData()
+    } }
+    suspend fun preference(context: Context, kind: String, display: String, color: Int?) = withContext(Dispatchers.IO) { lock.withLock {
+        val db = AtoonRepository.get(context).db
+        db.setPreference(kind, display, color)
+        preferences.value = db.preferences()
+    } }
+    suspend fun rating(context: Context, id: String, value: Int?) = withContext(Dispatchers.IO) { lock.withLock {
+        val manga = Injekt.get<MangaRepository>().getMangaByUrlAndSourceId(id, AtoonSource.ID)
+        if (manga?.favorite != true) return@withLock
+        val db = AtoonRepository.get(context).db
+        db.setRating(id, value)
+        works.value = db.userData()
+    } }
+    suspend fun read(context: Context, id: String) = withContext(Dispatchers.IO) { lock.withLock {
+        val manga = Injekt.get<MangaRepository>().getMangaByUrlAndSourceId(id, AtoonSource.ID)
+        if (manga?.favorite != true) return@withLock
+        val db = AtoonRepository.get(context).db
+        db.incrementReads(id)
+        works.value = db.userData()
+    } }
+}
+
+@Composable
+internal fun AtoonPreferenceDialog(kind: String, display: String, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val prefs by AtoonUserData.preferences.collectAsState()
+    val existing = prefs.firstOrNull { it.kind == kind && it.name == AtoonUserData.key(display) }
+    val default = if (kind == "artist") 0xFFFFC45DL.toInt() else 0xFF79D7A4L.toInt()
+    var hex by remember(kind, display) { mutableStateOf(String.format("%06X", (existing?.color ?: default) and 0xFFFFFF)) }
+    val color = hex.removePrefix("#").takeIf { it.length == 6 }?.toLongOrNull(16)?.let { (it or 0xFF000000L).toInt() }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(display) }, text = {
+        Column {
+            Text(if (kind == "artist") "선호 작가 색상" else "선호 태그 색상")
+            OutlinedTextField(value = hex, onValueChange = { hex = it }, label = { Text("색상 HEX (RRGGBB)") }, singleLine = true)
+            Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(default, 0xFF82B1FFL.toInt(), 0xFFFF8A80L.toInt(), 0xFFCE93D8L.toInt(), 0xFF80CBC4L.toInt()).distinct().forEach { c ->
+                    Box(Modifier.size(32.dp).background(Color(c)).clickable { hex = String.format("%06X", c and 0xFFFFFF) })
+                }
+            }
+        }
+    }, confirmButton = {
+        TextButton(enabled = color != null, onClick = { scope.launch { AtoonUserData.preference(context, kind, display, color); onDismiss() } }) { Text("저장") }
+    }, dismissButton = {
+        Row {
+            if (existing != null) TextButton(onClick = { scope.launch { AtoonUserData.preference(context, kind, display, null); onDismiss() } }) { Text("선호 해제") }
+            TextButton(onClick = onDismiss) { Text("취소") }
+        }
+    })
+}
+
+@Composable
+internal fun AtoonRatingControl(manga: Manga) {
+    if (manga.source != AtoonSource.ID || !manga.favorite) return
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val values by AtoonUserData.works.collectAsState()
+    LaunchedEffect(Unit) { AtoonUserData.load(context) }
+    val value = values[manga.url] ?: AtoonWorkUser()
+    var show by remember(manga.id) { mutableStateOf(false) }
+    Text("읽음 ${value.reads}회 · ${value.rating?.let { "★ $it/5" } ?: "미평가"}",
+        modifier = Modifier.clickable { show = true }.padding(4.dp), style = MaterialTheme.typography.labelSmall)
+    if (show) AlertDialog(onDismissRequest = { show = false }, title = { Text("별점") }, text = {
+        Row { (1..5).forEach { n -> TextButton(onClick = { scope.launch { AtoonUserData.rating(context, manga.url, n); show = false } }, contentPadding = PaddingValues(2.dp)) { Text(if (n <= (value.rating ?: 0)) "★" else "☆") } } }
+    }, confirmButton = { TextButton(onClick = { scope.launch { AtoonUserData.rating(context, manga.url, null); show = false } }) { Text("미평가") } },
+        dismissButton = { TextButton(onClick = { show = false }) { Text("취소") } })
+}
+
+internal class AtoonPreferencesScreen(private val kind: String) : Screen() {
+    @Composable override fun Content() {
+        val navigator = LocalNavigator.currentOrThrow
+        val context = LocalContext.current
+        val prefs by AtoonUserData.preferences.collectAsState()
+        var editing by remember { mutableStateOf<String?>(null) }
+        LaunchedEffect(Unit) { AtoonUserData.load(context) }
+        Scaffold(topBar = { AppBar(title = if (kind == "artist") "선호 작가" else "선호 태그", navigateUp = { navigator.pop() }) }) { padding ->
+            LazyColumn(Modifier.padding(padding)) {
+                items(prefs.filter { it.kind == kind }, key = { it.name }) { p ->
+                    ListItem(headlineContent = { Text(p.display, color = Color(p.color)) }, trailingContent = { TextButton(onClick = { editing = p.display }) { Text("수정") } },
+                        modifier = Modifier.clickable { navigator.push(AtoonMainScreen(kind, p.display)) })
+                }
+                if (prefs.none { it.kind == kind }) item { Text("등록된 항목이 없습니다. 목록에서 길게 눌러 등록하세요.", Modifier.padding(16.dp)) }
+            }
+        }
+        editing?.let { AtoonPreferenceDialog(kind, it) { editing = null } }
+    }
+}

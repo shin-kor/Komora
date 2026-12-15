@@ -79,6 +79,8 @@ internal class AtoonSettingsScreen : Screen() {
                     Text(message, color = if (invalid) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
                 }
                 HorizontalDivider()
+                TextButton(onClick = { navigator.push(AtoonPreferencesScreen("artist")) }) { Text("선호 작가 관리") }
+                TextButton(onClick = { navigator.push(AtoonPreferencesScreen("tag")) }) { Text("선호 태그 관리") }
                 Text("저장 공간", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
                 ListItem(
                     headlineContent = { Text("이미지 캐시 관리") },

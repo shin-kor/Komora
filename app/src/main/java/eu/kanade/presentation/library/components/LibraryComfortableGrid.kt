@@ -49,6 +49,7 @@ internal fun LibraryComfortableGrid(
                 coverBadgeStart = {
                     DownloadsBadge(count = libraryItem.downloadCount)
                     UnreadBadge(count = libraryItem.unreadCount)
+                    if (eu.kanade.tachiyomi.ui.komora.atoon.AtoonLibraryScope.current) eu.kanade.tachiyomi.ui.komora.atoon.AtoonRatingControl(manga)
                 },
                 coverBadgeEnd = {
                     LanguageBadge(

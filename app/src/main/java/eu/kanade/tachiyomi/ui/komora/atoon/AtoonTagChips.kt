@@ -2,6 +2,8 @@ package eu.kanade.tachiyomi.ui.komora.atoon
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -18,15 +20,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 @Composable
-internal fun AtoonTagChips(tags: List<String>, onClick: (String) -> Unit) {
+internal fun AtoonTagChips(tags: List<String>, preferences: List<AtoonPreference> = emptyList(), onLongClick: (String) -> Unit = {}, onClick: (String) -> Unit) {
     if (tags.isEmpty()) return
     var expanded by remember(tags) { mutableStateOf(false) }
     val shape = RoundedCornerShape(6.dp)
     Layout(content = {
         tags.forEach { tag ->
-            Text(tag, Modifier.clip(shape).background(MaterialTheme.colorScheme.secondaryContainer)
-                .clickable { onClick(tag) }.padding(horizontal = 6.dp, vertical = 3.dp),
-                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSecondaryContainer,
+            val preferred = preferences.firstOrNull { it.kind == "tag" && it.name == AtoonUserData.key(tag) }
+            Text(tag, Modifier.clip(shape).background(preferred?.let { Color(it.color).copy(alpha = 0.20f) } ?: MaterialTheme.colorScheme.secondaryContainer)
+                .combinedClickable(onClick = { onClick(tag) }, onLongClick = { onLongClick(tag) }).padding(horizontal = 6.dp, vertical = 3.dp),
+                style = MaterialTheme.typography.labelSmall, color = preferred?.let { Color(it.color) } ?: MaterialTheme.colorScheme.onSecondaryContainer,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Text(if (expanded) "접기" else "더보기", Modifier.clip(shape)

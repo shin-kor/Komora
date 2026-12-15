@@ -49,21 +49,38 @@ internal class AtoonHomeScreen : Screen() {
         val context = LocalContext.current
         val scope = rememberCoroutineScope()
         var showSettings by remember { mutableStateOf(false) }
-        Column(Modifier.fillMaxSize()) {
+        val tabs: @Composable () -> Unit = {
             TabRow(selectedTabIndex = tab) {
                 Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("서재") })
                 Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("최신목록") })
             }
-            Box(Modifier.weight(1f)) {
-                if (tab == 1) {
-                    latest.LatestContent()
-                } else {
+        }
+        val users by AtoonUserData.works.collectAsState()
+        var sort by rememberSaveable { mutableStateOf(0) }
+        androidx.compose.runtime.LaunchedEffect(Unit) { AtoonUserData.load(context) }
+        if (tab == 1) {
+            latest.LatestContent(topTabs = tabs)
+        } else {
                     Scaffold(topBar = {
-                        AppBar(title = "Atoon 서재", navigateUp = { navigator.pop() }, actions = {
+                        Column {
+                        AppBar(title = "Atoon", navigateUp = { navigator.pop() }, actions = {
                             TextButton(onClick = { showSettings = true }) { Text("서재 설정") }
                             TextButton(onClick = { navigator.push(AtoonLogScreen()) }) { Text("로그") }
                             TextButton(onClick = { navigator.push(AtoonSettingsScreen()) }) { Text("설정") }
                         })
+                        tabs()
+                        androidx.compose.foundation.layout.Row {
+                            listOf("기본", "별점순", "읽은 횟수순").forEachIndexed { index, label -> TextButton(onClick = { sort = index }) { Text(if (sort == index) "✓ $label" else label) } }
+                        }
+                        }
+                    }, bottomBar = {
+                        if (state.selectionMode) androidx.compose.foundation.layout.Row {
+                            TextButton(onClick = model::clearSelection) { Text("취소") }
+                            TextButton(onClick = { model.markReadSelection(true) }) { Text("읽음") }
+                            TextButton(onClick = { model.markReadSelection(false) }) { Text("안 읽음") }
+                            TextButton(onClick = model::openChangeCategoryDialog) { Text("분류") }
+                            TextButton(onClick = model::openDeleteMangaDialog) { Text("삭제") }
+                        }
                     }) { padding ->
                         when {
                             state.isLoading -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
@@ -72,11 +89,11 @@ internal class AtoonHomeScreen : Screen() {
                             state.isLibraryEmpty -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                                 Text("등록한 Atoon 작품이 없습니다.")
                             }
-                            else -> LibraryContent(
+                            else -> androidx.compose.runtime.CompositionLocalProvider(AtoonLibraryScope provides true) { LibraryContent(
                                 categories = state.displayedCategories,
                                 activeCategoryIndex = state.coercedActiveCategoryIndex,
                                 searchQuery = null,
-                                selection = emptySet(),
+                                selection = state.selection,
                                 contentPadding = padding,
                                 currentPage = state.coercedActiveCategoryIndex,
                                 hasActiveFilters = state.hasActiveFilters,
@@ -90,19 +107,29 @@ internal class AtoonHomeScreen : Screen() {
                                     }
                                     Unit
                                 }.takeIf { state.showMangaContinueButton },
-                                onToggleSelection = { _, _ -> },
-                                onToggleRangeSelection = { _, item -> navigator.push(MangaScreen(item.manga.id)) },
+                                onToggleSelection = model::toggleSelection,
+                                onToggleRangeSelection = model::toggleRangeSelection,
                                 onRefresh = { false },
                                 onGlobalSearchClicked = {},
                                 getItemCountForCategory = { state.getItemCountForCategory(it) },
                                 getDisplayMode = { model.getDisplayMode() },
                                 getColumnsForOrientation = { model.getColumnsForOrientation(it) },
-                                getItemsForCategory = { state.getItemsForCategory(it) },
-                            )
+                                getItemsForCategory = { category ->
+                                    val items = state.getItemsForCategory(category)
+                                    when (sort) {
+                                        1 -> items.sortedByDescending { users[it.libraryManga.manga.url]?.rating ?: 0 }
+                                        2 -> items.sortedByDescending { users[it.libraryManga.manga.url]?.reads ?: 0L }
+                                        else -> items
+                                    }
+                                },
+                            ) }
                         }
                     }
-                }
-            }
+        }
+        when (val dialog = state.dialog) {
+            is LibraryScreenModel.Dialog.ChangeCategory -> eu.kanade.presentation.category.components.ChangeCategoryDialog(initialSelection = dialog.initialSelection, onDismissRequest = model::closeDialog, onEditCategories = { navigator.push(eu.kanade.tachiyomi.ui.category.CategoryScreen()) }, onConfirm = { include, exclude -> model.clearSelection(); model.setMangaCategories(dialog.manga, include, exclude) })
+            is LibraryScreenModel.Dialog.DeleteManga -> eu.kanade.presentation.library.DeleteLibraryMangaDialog(containsLocalManga = false, onDismissRequest = model::closeDialog, onConfirm = { deleteManga, deleteChapter -> model.removeMangas(dialog.manga, deleteManga, deleteChapter); model.clearSelection() })
+            else -> Unit
         }
         if (showSettings) LibrarySettingsDialog(
             onDismissRequest = { showSettings = false },

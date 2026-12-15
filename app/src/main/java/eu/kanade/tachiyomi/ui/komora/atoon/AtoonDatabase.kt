@@ -6,7 +6,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import org.json.JSONArray
 
-internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komora-atoon.db", null, 4) {
+internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komora-atoon.db", null, 5) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE comic (id TEXT PRIMARY KEY, url TEXT NOT NULL, title TEXT NOT NULL, cover TEXT, authors TEXT NOT NULL, tags TEXT NOT NULL, language TEXT NOT NULL, category TEXT NOT NULL, date TEXT NOT NULL, seen INTEGER NOT NULL DEFAULT 0)")
         db.execSQL("CREATE TABLE image (toon_id TEXT NOT NULL, idx INTEGER NOT NULL, url TEXT NOT NULL, PRIMARY KEY(toon_id, idx))")
@@ -16,6 +16,7 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
         db.execSQL("CREATE INDEX cache_access ON cache(accessed)")
         createDetailTable(db)
         createTagTable(db)
+        createUserTables(db)
     }
 
     private fun createDetailTable(db: SQLiteDatabase) {
@@ -25,6 +26,51 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
     private fun createTagTable(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE IF NOT EXISTS tag (namespace TEXT NOT NULL, name TEXT NOT NULL COLLATE NOCASE, display_name TEXT NOT NULL, search_value TEXT NOT NULL, last_seen INTEGER NOT NULL, PRIMARY KEY(namespace,name))")
         db.execSQL("CREATE INDEX IF NOT EXISTS tag_name ON tag(name COLLATE NOCASE)")
+    }
+
+    private fun createUserTables(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS artist (name TEXT PRIMARY KEY, display_name TEXT NOT NULL, last_seen INTEGER NOT NULL)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS preference (kind TEXT NOT NULL, name TEXT NOT NULL, display_name TEXT NOT NULL, color INTEGER NOT NULL, PRIMARY KEY(kind,name))")
+        db.execSQL("CREATE TABLE IF NOT EXISTS comic_user (toon_id TEXT PRIMARY KEY, read_count INTEGER NOT NULL DEFAULT 0, rating INTEGER CHECK(rating BETWEEN 1 AND 5))")
+    }
+
+    private fun putArtists(db: SQLiteDatabase, authors: List<String>) {
+        for (author in authors.distinct()) {
+            if (author.isBlank()) continue
+            db.insertWithOnConflict("artist", null, ContentValues().apply {
+                put("name", author.trim().lowercase(java.util.Locale.ROOT))
+                put("display_name", author.trim()); put("last_seen", System.currentTimeMillis())
+            }, SQLiteDatabase.CONFLICT_REPLACE)
+        }
+    }
+
+    fun preferences(): List<AtoonPreference> = readableDatabase.rawQuery("SELECT kind,name,display_name,color FROM preference ORDER BY display_name COLLATE NOCASE", null).use { c ->
+        buildList { while (c.moveToNext()) add(AtoonPreference(c.getString(0), c.getString(1), c.getString(2), c.getInt(3))) }
+    }
+
+    fun setPreference(kind: String, display: String, color: Int?) {
+        val name = AtoonUserData.key(display)
+        if (color == null) writableDatabase.delete("preference", "kind=? AND name=?", arrayOf(kind, name))
+        else writableDatabase.insertWithOnConflict("preference", null, ContentValues().apply {
+            put("kind", kind); put("name", name); put("display_name", display); put("color", color)
+        }, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun userData(): Map<String, AtoonWorkUser> = readableDatabase.rawQuery("SELECT toon_id,read_count,rating FROM comic_user", null).use { c ->
+        buildMap { while (c.moveToNext()) put(c.getString(0), AtoonWorkUser(c.getLong(1), if (c.isNull(2)) null else c.getInt(2))) }
+    }
+
+    fun setRating(id: String, rating: Int?) {
+        require(rating == null || rating in 1..5)
+        val db = writableDatabase
+        db.execSQL("INSERT OR IGNORE INTO comic_user(toon_id) VALUES(?)", arrayOf(id))
+        db.update("comic_user", ContentValues().apply { if (rating == null) putNull("rating") else put("rating", rating) }, "toon_id=?", arrayOf(id))
+    }
+
+    fun incrementReads(id: String) {
+        val db = writableDatabase
+        db.execSQL("INSERT OR IGNORE INTO comic_user(toon_id) VALUES(?)", arrayOf(id))
+        db.execSQL("UPDATE comic_user SET read_count=read_count+1 WHERE toon_id=?", arrayOf(id))
     }
 
     private fun putTags(db: SQLiteDatabase, tags: List<String>) {
@@ -67,6 +113,15 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
                 }
             }
         }
+        if (oldVersion < 5) {
+            createUserTables(db)
+            db.rawQuery("SELECT authors FROM comic", null).use { c ->
+                while (c.moveToNext()) {
+                    val a = runCatching { JSONArray(c.getString(0)) }.getOrNull() ?: continue
+                    putArtists(db, (0 until a.length()).map { a.optString(it) })
+                }
+            }
+        }
     }
 
     fun getWorkDetail(comic: AtoonComic): AtoonWorkDetail? {
@@ -94,6 +149,7 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
     fun putWorkDetail(detail: AtoonWorkDetail) {
         val c = detail.comic
         putTags(writableDatabase, c.tags)
+        putArtists(writableDatabase, c.authors)
         val payload = org.json.JSONObject().apply {
             put("title", c.title); put("cover", c.coverUrl.orEmpty())
             put("authors", JSONArray(c.authors)); put("tags", JSONArray(c.tags))
@@ -117,6 +173,7 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
             comics.forEach { c ->
                 require(c.toonId.isNotBlank() && c.title.isNotBlank())
                 putTags(db, c.tags)
+                putArtists(db, c.authors)
                 db.insertWithOnConflict("comic", null, ContentValues().apply {
                     put("id", c.toonId); put("url", c.detailUrl); put("title", c.title); put("cover", c.coverUrl)
                     put("authors", JSONArray(c.authors).toString()); put("tags", JSONArray(c.tags).toString())

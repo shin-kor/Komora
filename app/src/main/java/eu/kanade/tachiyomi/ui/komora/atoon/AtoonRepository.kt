@@ -25,7 +25,7 @@ import java.io.File
 import java.security.MessageDigest
 
 internal class AtoonRepository private constructor(private val context: Context) {
-    private val db = AtoonDatabase(context)
+    internal val db = AtoonDatabase(context)
     private val detailLock = Mutex()
     private val imageLock = Mutex()
     private val downloads = Semaphore(3)
