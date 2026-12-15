@@ -139,7 +139,7 @@ internal fun AtoonComicItem(
             AtoonTagChips(comic.tags, preferences, onLongClick = { onPreference("tag", it) }) { tag -> onTag(tag) }
             val countUpdates by repo.pageCountUpdates().collectAsState()
             val pageCount = countUpdates[comic.toonId] ?: remember(comic.toonId, countUpdates) { repo.knownPageCount(comic.toonId) }
-            Text(pageCount?.let { "총 ${it}페이지" } ?: "총 페이지 미확인",
+            if (pageCount != null) Text("총 ${pageCount}페이지",
                 modifier = Modifier.padding(top = 4.dp),
                 style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             footer()
