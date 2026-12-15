@@ -87,6 +87,7 @@ internal fun AtoonComicItem(
     generation: Int = 0,
     trailing: @Composable () -> Unit = {},
     footer: @Composable () -> Unit = {},
+    onDetail: (() -> Unit)? = null,
 ) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
@@ -125,7 +126,7 @@ internal fun AtoonComicItem(
                 }
             },
         )
-        Column(Modifier.weight(1f).combinedClickable(onClick = { onOpen() })) {
+        Column(Modifier.weight(1f).combinedClickable(onClick = { onOpen() }, onLongClick = onDetail)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 trailing()
