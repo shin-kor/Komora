@@ -1,6 +1,12 @@
 package eu.kanade.tachiyomi.ui.komora.atoon
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.material3.Surface
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -39,7 +45,20 @@ import tachiyomi.presentation.core.components.material.Scaffold
 
 internal class AtoonOriginalScreen(private val toonId: String) : Screen() {
     @Composable
-    override fun Content() {
+    override fun Content() = OriginalContent(toonId)
+}
+
+@Composable
+internal fun AtoonOriginalDialog(comic: AtoonComic, onDismiss: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxWidth(0.94f).fillMaxHeight(0.88f), shape = MaterialTheme.shapes.large) {
+            OriginalContent(comic.toonId, comic, onDismiss)
+        }
+    }
+}
+
+@Composable
+private fun OriginalContent(toonId: String, initial: AtoonComic? = null, onDismiss: (() -> Unit)? = null) {
         val context = LocalContext.current
         val navigator = LocalNavigator.currentOrThrow
         val repo = remember { AtoonRepository.get(context) }
@@ -47,9 +66,9 @@ internal class AtoonOriginalScreen(private val toonId: String) : Screen() {
         val lifecycle = LocalLifecycleOwner.current.lifecycle
         val preferences by AtoonUserData.preferences.collectAsState()
         val users by AtoonUserData.works.collectAsState()
-        var comic by remember { mutableStateOf<AtoonComic?>(null) }
+        var comic by remember(toonId) { mutableStateOf(initial) }
         var owner by remember { mutableStateOf<Manga?>(null) }
-        var loading by remember { mutableStateOf(true) }
+        var loading by remember(toonId) { mutableStateOf(initial == null) }
         var busy by remember { mutableStateOf(false) }
         var error by remember { mutableStateOf<String?>(null) }
         var preview by remember { mutableStateOf(false) }
@@ -58,7 +77,7 @@ internal class AtoonOriginalScreen(private val toonId: String) : Screen() {
             lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 try {
                     AtoonUserData.load(context)
-                    comic = repo.comic(toonId)
+                    comic = repo.comic(toonId) ?: initial
                     owner = AtoonLibraryRepository.owner(toonId)
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) { error = e.message ?: "원본 조회 실패" }
@@ -72,8 +91,8 @@ internal class AtoonOriginalScreen(private val toonId: String) : Screen() {
             scope.launch {
                 try {
                     val (manga, chapter) = ensureAtoonChapter(original)
-                    if (read) context.startActivity(ReaderActivity.newIntent(context, manga.id, chapter.id))
-                    else navigator.push(MangaScreen(manga.id, fromSource = true))
+                    if (read) { onDismiss?.invoke(); context.startActivity(ReaderActivity.newIntent(context, manga.id, chapter.id)) }
+                    else { onDismiss?.invoke(); navigator.push(MangaScreen(manga.id, fromSource = true)) }
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) { error = e.message ?: "원본 열기 실패" }
                 finally { busy = false }
@@ -81,7 +100,7 @@ internal class AtoonOriginalScreen(private val toonId: String) : Screen() {
         }
         if (preview) comic?.let { AtoonPreviewDialog(repo, it) { preview = false } }
         preference?.let { (kind, display) -> AtoonPreferenceDialog(kind, display) { preference = null } }
-        Scaffold(topBar = { AppBar(title = "원본 상세", navigateUp = { navigator.pop() }) }) { padding ->
+        Scaffold(topBar = { AppBar(title = "원본 상세", navigateUp = { if (onDismiss != null) onDismiss() else navigator.pop() }) }) { padding ->
             BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
                 val width = (maxWidth * 0.36f).coerceIn(110.dp, 160.dp)
                 val original = comic
@@ -91,20 +110,19 @@ internal class AtoonOriginalScreen(private val toonId: String) : Screen() {
                     AtoonComicItem(
                         repo = repo, comic = original, coverWidth = width, preferences = preferences,
                         onOpen = { open(true) }, onPreview = { preview = true },
-                        onArtist = { navigator.push(AtoonMainScreen("artist", it)) },
-                        onTag = { navigator.push(AtoonMainScreen("tag", it)) },
+                        onArtist = { onDismiss?.invoke(); navigator.push(AtoonMainScreen("artist", it)) },
+                        onTag = { onDismiss?.invoke(); navigator.push(AtoonMainScreen("tag", it)) },
                         onPreference = { kind, display -> preference = kind to display },
                         footer = { if (owner != null) Text("열람 ${users[toonId]?.reads ?: 0}회 · 별점 ${users[toonId]?.rating ?: "-"}") },
                     )
                     TextButton(enabled = !busy, onClick = { open(true) }) { Text("읽기") }
                     TextButton(onClick = { preview = true }) { Text("미리보기") }
                     val parent = owner
-                    if (parent != null) TextButton(onClick = { navigator.push(AtoonWorkScreen(parent.id)) }) { Text("소속 작품: ${parent.title}") }
+                    if (parent != null) TextButton(onClick = { onDismiss?.invoke(); navigator.push(AtoonWorkScreen(parent.id)) }) { Text("소속 작품: ${parent.title}") }
                     else TextButton(enabled = !busy, onClick = { open(false) }) { Text("서재 등록 및 관리") }
-                    TextButton(onClick = { navigator.push(WebViewScreen(url = original.detailUrl, initialTitle = original.title)) }) { Text("원본 사이트") }
+                    TextButton(onClick = { onDismiss?.invoke(); navigator.push(WebViewScreen(url = original.detailUrl, initialTitle = original.title)) }) { Text("원본 사이트") }
                     error?.let { Text(it, Modifier.padding(16.dp)) }
                 }
             }
         }
     }
-}
