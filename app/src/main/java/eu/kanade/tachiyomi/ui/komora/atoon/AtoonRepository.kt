@@ -188,6 +188,33 @@ internal class AtoonRepository private constructor(private val context: Context)
         pageCounts.value = (pageCounts.value + (id to count)).entries.toList().takeLast(500).associate { it.key to it.value }
     }
 
+    private val countLookupLock = Mutex()
+    private val countAttempts = object : LinkedHashMap<String, Long>(128, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean = size > 128
+    }
+
+    suspend fun resolvePageCount(comic: AtoonComic, detail: AtoonWorkDetail? = null) {
+        detail?.comic?.pageCount?.let { rememberPageCount(comic.toonId, it) }
+        if (knownPageCount(comic.toonId) != null || AtoonPerformance.underPressure()) return
+        if (!countLookupLock.tryLock()) return
+        try {
+            if (knownPageCount(comic.toonId) != null) return
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (now - (countAttempts[comic.toonId] ?: -300_000L) < 300_000L) return
+            countAttempts[comic.toonId] = now
+            try {
+                AtoonReaderPages.queryPageCount(comic.toonId)
+            } catch (e: CancellationException) {
+                countAttempts.remove(comic.toonId)
+                throw e
+            } catch (e: Exception) {
+                AtoonDiagnostics.add("Page count lookup failed: ${comic.toonId}; ${e.message}")
+            }
+        } finally {
+            countLookupLock.unlock()
+        }
+    }
+
     suspend fun comic(id: String): AtoonComic? = withContext(Dispatchers.IO) { db.comics(listOf(id)).firstOrNull() }
 
     suspend fun workDetail(comic: AtoonComic, refresh: Boolean = false): AtoonWorkDetail = withContext(Dispatchers.IO) {
