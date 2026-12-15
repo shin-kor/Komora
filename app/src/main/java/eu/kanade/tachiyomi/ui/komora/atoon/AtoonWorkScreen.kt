@@ -50,22 +50,60 @@ internal class AtoonWorkScreen(private val mangaId: Long) : Screen() {
         val users by AtoonUserData.works.collectAsState()
         var work by remember { mutableStateOf<AtoonLibraryWork?>(null) }
         var loading by remember { mutableStateOf(true) }
+        var editing by remember { mutableStateOf(false) }
+        var migrating by remember { mutableStateOf(false) }
+        var busy by remember { mutableStateOf(false) }
+        var aliases by remember { mutableStateOf(emptyMap<String, String>()) }
+        var revision by remember { mutableStateOf(0) }
         var error by remember { mutableStateOf<String?>(null) }
         var preview by remember { mutableStateOf<AtoonComic?>(null) }
         var info by remember { mutableStateOf<AtoonComic?>(null) }
         var rating by remember { mutableStateOf<AtoonComic?>(null) }
         var preference by remember { mutableStateOf<Pair<String, String>?>(null) }
-        LaunchedEffect(mangaId, lifecycle) {
+        LaunchedEffect(mangaId, lifecycle, revision) {
             lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 try {
                     AtoonUserData.load(context)
                     work = AtoonLibraryRepository.work(context, mangaId)
                     work?.let { AtoonUserData.seedWork(context, it.manga) }
+                    aliases = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { repo.db.aliases(mangaId) }
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) { error = e.message ?: "작품 조회 실패" }
                 finally { loading = false }
             }
         }
+        if (editing) work?.let { current ->
+            AtoonGroupEditor(current, aliases, busy, onDismiss = { if (!busy) editing = false }) { title, cover, order, detached, names ->
+                busy = true
+                scope.launch {
+                    try {
+                        val retained = AtoonUserData.editGroup(context, mangaId, title, cover, order, detached, names)
+                        editing = false
+                        if (retained) revision++ else navigator.pop()
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { error = e.message ?: "편집 실패" }
+                    finally { busy = false }
+                }
+            }
+        }
+        if (migrating) AlertDialog(
+            onDismissRequest = { if (!busy) migrating = false },
+            title = { Text("기존 병합 전환") },
+            text = { Text("기존 회차 ID와 읽기 기록을 유지하고 원본 소속으로 복원합니다. 원본 누락, 중복 또는 다운로드 폴더가 있으면 전환하지 않습니다.") },
+            confirmButton = { TextButton(enabled = !busy, onClick = {
+                busy = true
+                scope.launch {
+                    try {
+                        val groupId = AtoonUserData.migrateLegacy(context, mangaId)
+                        migrating = false
+                        navigator.replace(AtoonWorkScreen(groupId))
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { error = e.message ?: "전환 실패" }
+                    finally { busy = false }
+                }
+            }) { Text("전환") } },
+            dismissButton = { TextButton(enabled = !busy, onClick = { migrating = false }) { Text("취소") } },
+        )
         preview?.let { AtoonPreviewDialog(repo, it) { preview = null } }
         preference?.let { (kind, display) -> AtoonPreferenceDialog(kind, display) { preference = null } }
         info?.let { comic ->
@@ -86,7 +124,14 @@ internal class AtoonWorkScreen(private val mangaId: Long) : Screen() {
         }
         error?.let { message -> AlertDialog(onDismissRequest = { error = null }, title = { Text("Atoon") }, text = { Text(message) }, confirmButton = { TextButton(onClick = { error = null }) { Text("확인") } }) }
         Scaffold(topBar = { AppBar(title = work?.manga?.title ?: "작품", navigateUp = { navigator.pop() }, actions = {
-            TextButton(onClick = { navigator.push(MangaScreen(mangaId)) }) { Text("작품 관리") }
+            val current = work
+            if (current != null && AtoonLibraryRepository.isGroup(current.manga)) {
+                TextButton(enabled = !busy, onClick = { editing = true }) { Text("작품 관리") }
+            } else if (current != null && current.chapters.size > 1) {
+                TextButton(enabled = !busy, onClick = { migrating = true }) { Text("구조 전환") }
+            } else {
+                TextButton(onClick = { navigator.push(MangaScreen(mangaId)) }) { Text("작품 관리") }
+            }
         }) }) { padding ->
             BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
                 val width = (maxWidth * 0.36f).coerceIn(110.dp, 160.dp)
@@ -113,7 +158,7 @@ internal class AtoonWorkScreen(private val mangaId: Long) : Screen() {
                             val value = users[comic.toonId] ?: entry.user
                             AtoonComicItem(
                                 repo = repo, comic = comic, coverWidth = width, preferences = preferences,
-                                title = chapter.name.takeUnless { it == "1화" } ?: comic.title,
+                                title = aliases[chapter.url] ?: chapter.name.takeUnless { it == "1화" } ?: comic.title,
                                 onOpen = open, onPreview = { preview = comic },
                                 onArtist = { navigator.push(AtoonMainScreen("artist", it)) },
                                 onTag = { navigator.push(AtoonMainScreen("tag", it)) },

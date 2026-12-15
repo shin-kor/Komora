@@ -81,10 +81,24 @@ internal object AtoonUserData {
         mangaWorks.value = AtoonLibraryRepository.workStats(db)
         groupId
     } }
+    suspend fun migrateLegacy(context: Context, id: Long): Long = withContext(Dispatchers.IO) { lock.withLock {
+        val db = AtoonRepository.get(context).db
+        val group = AtoonMergeService.migrateLegacy(context, db, id)
+        mangaWorks.value = AtoonLibraryRepository.workStats(db)
+        group
+    } }
+    suspend fun editGroup(context: Context, groupId: Long, title: String, cover: Long?, order: List<Long>, detached: Map<Long, Boolean>, aliases: Map<String, String>): Boolean = withContext(Dispatchers.IO) { lock.withLock {
+        val db = AtoonRepository.get(context).db
+        AtoonMergeService.recover(db)
+        val retained = AtoonMergeService.edit(groupId, title, cover, order, detached)
+        if (retained) aliases.forEach { (url, name) -> db.setAlias(groupId, url, name) }
+        mangaWorks.value = AtoonLibraryRepository.workStats(db)
+        retained
+    } }
     suspend fun seedWork(context: Context, manga: Manga) = withContext(Dispatchers.IO) { lock.withLock {
         val db = AtoonRepository.get(context).db
         AtoonMergeService.recover(db)
-        db.seedMangaUsers(listOf(manga.id to manga.url))
+        if (!AtoonLibraryRepository.isGroup(manga)) db.seedMangaUsers(listOf(manga.id to manga.url))
         mangaWorks.value = AtoonLibraryRepository.workStats(db)
     } }
     suspend fun preference(context: Context, kind: String, display: String, color: Int?) = withContext(Dispatchers.IO) { lock.withLock {
@@ -114,7 +128,7 @@ internal object AtoonUserData {
         val owner = AtoonLibraryRepository.owner(id) ?: return@withLock
         val db = AtoonRepository.get(context).db
         AtoonMergeService.recover(db)
-        db.seedMangaUsers(listOf(owner.id to owner.url))
+        if (!AtoonLibraryRepository.isGroup(owner)) db.seedMangaUsers(listOf(owner.id to owner.url))
         db.setRating(id, value)
         works.value = db.userData()
         mangaWorks.value = AtoonLibraryRepository.workStats(db)
@@ -123,7 +137,7 @@ internal object AtoonUserData {
         val manga = AtoonLibraryRepository.owner(id) ?: return@withLock
         val db = AtoonRepository.get(context).db
         AtoonMergeService.recover(db)
-        db.seedMangaUsers(listOf(manga.id to manga.url))
+        if (!AtoonLibraryRepository.isGroup(manga)) db.seedMangaUsers(listOf(manga.id to manga.url))
         if (AtoonLibraryRepository.isGroup(manga)) db.incrementReads(id) else db.recordRead(manga.id, id)
         works.value = db.userData()
         mangaWorks.value = AtoonLibraryRepository.workStats(db)

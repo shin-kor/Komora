@@ -77,6 +77,7 @@ class MergedSource : HttpSource() {
     private suspend fun getMangaDetails(manga: SManga): SManga {
         return withIOContext {
             val mergedManga = requireNotNull(getManga.await(manga.url, id)) { "merged manga not in db" }
+            if (tachiyomi.domain.manga.model.LogicalCollection.isCollection(mergedManga)) return@withIOContext mergedManga.toSManga()
             val mangaReferences = getMergedReferencesById.await(mergedManga.id)
                 .apply {
                     require(isNotEmpty()) { "Manga references are empty, info unavailable, merge is likely corrupted" }

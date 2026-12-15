@@ -6,7 +6,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import org.json.JSONArray
 
-internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komora-atoon.db", null, 8) {
+internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komora-atoon.db", null, 9) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE comic (id TEXT PRIMARY KEY, url TEXT NOT NULL, title TEXT NOT NULL, cover TEXT, authors TEXT NOT NULL, tags TEXT NOT NULL, language TEXT NOT NULL, category TEXT NOT NULL, date TEXT NOT NULL, seen INTEGER NOT NULL DEFAULT 0)")
         db.execSQL("CREATE TABLE cache (key TEXT PRIMARY KEY, toon_id TEXT NOT NULL, kind TEXT NOT NULL, bytes INTEGER NOT NULL, accessed INTEGER NOT NULL)")
@@ -16,6 +16,7 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
         createUserTables(db)
         createMangaUserTable(db)
         createMergeJournal(db)
+        createGroupAliases(db)
     }
 
     private fun createDetailTable(db: SQLiteDatabase) {
@@ -37,6 +38,26 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
         db.execSQL("CREATE TABLE IF NOT EXISTS manga_user (manga_id INTEGER PRIMARY KEY, read_count INTEGER NOT NULL DEFAULT 0, rating INTEGER CHECK(rating BETWEEN 1 AND 5))")
     }
 
+
+    private fun createGroupAliases(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS group_alias (group_id INTEGER NOT NULL, toon_id TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(group_id,toon_id))")
+    }
+
+    fun aliases(groupId: Long): Map<String, String> = readableDatabase.rawQuery(
+        "SELECT toon_id,name FROM group_alias WHERE group_id=?", arrayOf(groupId.toString()),
+    ).use { c -> buildMap { while (c.moveToNext()) put(c.getString(0), c.getString(1)) } }
+
+    fun setAlias(groupId: Long, toonId: String, name: String) {
+        val db = writableDatabase
+        if (name.isBlank()) db.delete("group_alias", "group_id=? AND toon_id=?", arrayOf(groupId.toString(), toonId))
+        else db.insertWithOnConflict("group_alias", null, ContentValues().apply {
+            put("group_id", groupId); put("toon_id", toonId); put("name", name.trim())
+        }, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun seedGroupRating(groupId: Long, legacyId: Long) {
+        writableDatabase.execSQL("INSERT OR IGNORE INTO manga_user(manga_id,read_count,rating) SELECT ?,0,rating FROM manga_user WHERE manga_id=?", arrayOf(groupId, legacyId))
+    }
 
     private fun createMergeJournal(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE IF NOT EXISTS merge_journal (id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL)")
@@ -242,6 +263,7 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
         }
         if (oldVersion < 7) createMangaUserTable(db)
         if (oldVersion < 8) createMergeJournal(db)
+        if (oldVersion < 9) createGroupAliases(db)
     }
 
     fun allTags(): List<AtoonStoredTag> = readableDatabase.rawQuery("SELECT namespace,name,display_name,search_value,last_seen FROM tag ORDER BY name COLLATE NOCASE,namespace", null).use { cursor ->

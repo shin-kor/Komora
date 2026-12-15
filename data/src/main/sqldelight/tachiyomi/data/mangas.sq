@@ -312,3 +312,6 @@ insertLogicalCollection:
 INSERT INTO mangas(source,url,artist,author,description,genre,title,status,thumbnail_url,favorite,last_update,next_update,initialized,viewer,chapter_flags,cover_last_modified,date_added,update_strategy,calculate_interval,last_modified_at,version,notes,memo)
 SELECT :groupSource,:groupUrl,artist,author,description,genre,title,status,thumbnail_url,1,last_update,next_update,1,viewer,:groupFlags,cover_last_modified,:createdAt,update_strategy,calculate_interval,0,0,notes,memo
 FROM mangas WHERE _id = :representativeId;
+
+updateLogicalCollection:
+UPDATE mangas SET title = :title, thumbnail_url = :thumbnailUrl WHERE _id = :groupId;

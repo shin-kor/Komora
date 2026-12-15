@@ -32,7 +32,12 @@ internal object AtoonVendor : VendorAdapter {
     override suspend fun coverFile(context: Context, cover: MangaCover): File? {
         val manga = Injekt.get<MangaRepository>().getMangaById(cover.mangaId) ?: return null
         val repo = AtoonRepository.get(context)
-        val comic = repo.comic(manga.url) ?: return null
+        val comic = if (AtoonLibraryRepository.isGroup(manga)) {
+            val entries = AtoonLibraryRepository.chapters(manga)
+            val originals = repo.db.comics(entries.map { it.url })
+            originals.firstOrNull { it.coverUrl == manga.thumbnailUrl } ?: originals.firstOrNull()
+        } else repo.comic(manga.url)
+        if (comic == null) return null
         val url = comic.coverUrl ?: return null
         return repo.cachedImage(comic, url, "cover", emptySet())
     }

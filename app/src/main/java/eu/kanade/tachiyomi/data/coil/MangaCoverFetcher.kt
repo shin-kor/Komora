@@ -95,7 +95,7 @@ class MangaCoverFetcher(
 
         if (options.networkCachePolicy.readEnabled) {
             try {
-                eu.kanade.tachiyomi.ui.komora.VendorRegistry.resolve(mangaCover.sourceId).coverFile(options.context, mangaCover)?.let { return fileLoader(it) }
+                eu.kanade.tachiyomi.ui.komora.VendorRegistry.resolveCover(mangaCover).coverFile(options.context, mangaCover)?.let { return fileLoader(it) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

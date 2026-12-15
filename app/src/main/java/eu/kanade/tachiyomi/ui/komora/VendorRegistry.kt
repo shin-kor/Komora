@@ -56,6 +56,12 @@ internal object VendorRegistry {
     val filterOptions = (adapters + DefaultVendor).sortedBy { it.libraryFilterOrder }.map { it.key to it.label }
     fun isCustomSource(sourceId: Long): Boolean = adapters.any { it.source?.id == sourceId }
     fun resolve(sourceId: Long): VendorAdapter = adapters.firstOrNull { it.source?.id == sourceId } ?: DefaultVendor
+    suspend fun resolveCover(cover: MangaCover): VendorAdapter {
+        val direct = resolve(cover.sourceId)
+        if (direct != DefaultVendor) return direct
+        val manga = runCatching { Injekt.get<tachiyomi.domain.manga.repository.MangaRepository>().getMangaById(cover.mangaId) }.getOrNull()
+        return manga?.let(::resolveWork) ?: direct
+    }
     fun resolveWork(manga: Manga): VendorAdapter = adapters.firstOrNull { it.matchesWork(manga) } ?: DefaultVendor
     fun initialize(application: Application) { adapters.forEach { it.initialize(application) } }
     suspend fun libraryScreen(mangaId: Long): Screen {
