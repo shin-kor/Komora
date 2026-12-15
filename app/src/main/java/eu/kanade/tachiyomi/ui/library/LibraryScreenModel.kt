@@ -349,7 +349,7 @@ class LibraryScreenModel(
             )
                 .fastAny { it != TriState.DISABLED } ||
                 // KMK -->
-                prefs.filterCategories || (sourceFilter == null && prefs.vendors != setOf("atoon", "dctoon", "other"))
+                prefs.filterCategories || (sourceFilter == null && prefs.vendors != eu.kanade.tachiyomi.ui.komora.VendorRegistry.allKeys)
             // KMK <--
         }
             .distinctUntilChanged()

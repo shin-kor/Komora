@@ -54,13 +54,6 @@ import eu.kanade.presentation.manga.ChapterSettingsDialog
 import eu.kanade.presentation.manga.DuplicateMangaDialog
 import eu.kanade.presentation.manga.EditCoverAction
 import eu.kanade.presentation.manga.MangaScreen
-import eu.kanade.tachiyomi.ui.komora.ComicImportScreen
-import eu.kanade.tachiyomi.ui.komora.KomoraLibrary
-import eu.kanade.tachiyomi.ui.komora.KomoraOriginScreen
-import eu.kanade.tachiyomi.ui.komora.KomoraDelete
-import eu.kanade.tachiyomi.ui.komora.KomoraDeleteDialog
-import eu.kanade.tachiyomi.ui.komora.KomoraErrorDialog
-import eu.kanade.tachiyomi.ui.komora.KomoraManageScreen
 import eu.kanade.tachiyomi.ui.komora.VendorRegistry
 import eu.kanade.tachiyomi.ui.komora.LocalVendorDetail
 import androidx.compose.runtime.CompositionLocalProvider
@@ -243,25 +236,7 @@ class MangaScreen(
     ) {
         // KMK <--
         val haptic = LocalHapticFeedback.current
-        var deleteWork by remember { mutableStateOf(false) }
-        var operationError by remember { mutableStateOf<String?>(null) }
-        operationError?.let { KomoraErrorDialog(it) { operationError = null } }
-        if (deleteWork) {
-            KomoraDeleteDialog(listOf(successState.manga), { deleteWork = false }) { files ->
-                deleteWork = false
-                scope.launch {
-                    try {
-                        KomoraDelete.works(context, listOf(successState.manga), files)
-                        navigator.pop()
-                    } catch (e: CancellationException) { throw e } catch (e: Exception) { operationError = e.message ?: "삭제 실패" }
-                }
-            }
-        }
         val isHttpSource = remember { successState.source is HttpSource }
-        var komoraOrigins by remember(successState.manga.url) { mutableStateOf(emptyList<String>()) }
-        LaunchedEffect(successState.manga.url, successState.source.id) {
-            komoraOrigins = if (successState.source.id == 0L) KomoraLibrary.catalogueOrigins(successState.manga.url) else emptyList()
-        }
 
         LaunchedEffect(successState.manga, screenModel.source) {
             if (isHttpSource) {
@@ -299,7 +274,7 @@ class MangaScreen(
         // KMK <--
 
         val vendor = eu.kanade.tachiyomi.ui.komora.rememberVendorDetail(
-            context, successState.manga, komoraOrigins, navigator,
+            context, successState.manga, navigator, screenModel::moveKomoraChapter,
         )
         CompositionLocalProvider(LocalVendorDetail provides vendor) {
         MangaScreen(
@@ -318,8 +293,8 @@ class MangaScreen(
             },
             // SY -->
             onWebViewClicked = {
-                if (komoraOrigins.isNotEmpty()) {
-                    navigator.push(KomoraOriginScreen(successState.manga.url))
+                if (vendor.onOpenOrigin != null) {
+                    vendor.onOpenOrigin.invoke()
                 } else if (successState.mergedData == null) {
                     openMangaInWebView(
                         navigator,
@@ -337,7 +312,7 @@ class MangaScreen(
                         // KMK <--
                     )
                 }
-            }.takeIf { isHttpSource || komoraOrigins.isNotEmpty() },
+            }.takeIf { isHttpSource || vendor.onOpenOrigin != null },
             // SY <--
             onWebViewLongClicked = {
                 // KMK -->
@@ -462,8 +437,8 @@ class MangaScreen(
                 }
             }.takeIf { isConfigurableSource },
             onClearManga = { screenModel.showClearMangaDialog() },
-            onKomoraDelete = { deleteWork = true }.takeIf { successState.source.id == 0L },
-            onKomoraMove = screenModel::moveKomoraChapter.takeIf { successState.source.id == 0L },
+            onKomoraDelete = vendor.onDelete,
+            onKomoraMove = vendor.onMove,
             onOpenMangaFolder = {
                 if (successState.mergedData == null) {
                     screenModel.openMangaFolder(screenModel.source, screenModel.manga)
@@ -487,8 +462,8 @@ class MangaScreen(
             onRelatedMangaClick = { navigator.push(MangaScreen(it.id, true)) },
             onRelatedMangaLongClick = { bulkFavoriteScreenModel.addRemoveManga(it, haptic) },
             onSourceClick = {
-                if (successState.source.id == 0L) {
-                    navigator.push(KomoraManageScreen(successState.manga.url))
+                if (vendor.onManage != null) {
+                    vendor.onManage.invoke()
                 } else if (successState.source !is StubSource) {
                     // KMK -->
                     if (successState.mergedData == null) {

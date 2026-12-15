@@ -76,7 +76,6 @@ import eu.kanade.presentation.manga.components.ChapterHeader
 import eu.kanade.presentation.manga.components.ExpandableMangaDescription
 import eu.kanade.presentation.manga.components.MangaActionRow
 import eu.kanade.presentation.manga.components.MangaBottomActionMenu
-import eu.kanade.tachiyomi.ui.komora.KomoraOriginScreen
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.presentation.manga.components.MangaChapterListItem
@@ -544,7 +543,6 @@ private fun MangaScreenSmallImpl(
             }
             SharedMangaBottomActionMenu(
                 selected = selectedChapters,
-                localWork = state.manga.url.takeIf { state.manga.isLocal() },
                 onMultiBookmarkClicked = onMultiBookmarkClicked,
                 onMultiMarkAsReadClicked = onMultiMarkAsReadClicked,
                 onMarkPreviousAsReadClicked = onMarkPreviousAsReadClicked,
@@ -1015,7 +1013,6 @@ private fun MangaScreenLargeImpl(
                 }
                 SharedMangaBottomActionMenu(
                     selected = selectedChapters,
-                localWork = state.manga.url.takeIf { state.manga.isLocal() },
                     onMultiBookmarkClicked = onMultiBookmarkClicked,
                     onMultiMarkAsReadClicked = onMultiMarkAsReadClicked,
                     onMarkPreviousAsReadClicked = onMarkPreviousAsReadClicked,
@@ -1297,7 +1294,6 @@ private fun MangaScreenLargeImpl(
 @Composable
 private fun SharedMangaBottomActionMenu(
     selected: List<ChapterList.Item>,
-    localWork: String? = null,
     onMultiBookmarkClicked: (List<Chapter>, bookmarked: Boolean) -> Unit,
     onMultiMarkAsReadClicked: (List<Chapter>, markAsRead: Boolean) -> Unit,
     onMarkPreviousAsReadClicked: (Chapter) -> Unit,
@@ -1306,11 +1302,11 @@ private fun SharedMangaBottomActionMenu(
     fillFraction: Float,
     modifier: Modifier = Modifier,
 ) {
-    val navigator = LocalNavigator.currentOrThrow
+    val onChapterOrigin = eu.kanade.tachiyomi.ui.komora.LocalVendorDetail.current.onChapterOrigin
     MangaBottomActionMenu(
         visible = selected.isNotEmpty(),
-        onOriginClicked = if (localWork != null && selected.size == 1) {
-            { navigator.push(KomoraOriginScreen(localWork, selected.single().chapter.url.substringAfter('/'))) }
+        onOriginClicked = if (onChapterOrigin != null && selected.size == 1) {
+            { onChapterOrigin(selected.single().chapter.url) }
         } else null,
         modifier = modifier.fillMaxWidth(fillFraction),
         onBookmarkClicked = {
@@ -1432,7 +1428,7 @@ private fun LazyListScope.sharedChapterItems(
                     modifier = Modifier.animateItem(),
                     showDownloadIndicator = !(mergedData?.manga?.get(item.chapter.mangaId) ?: manga).isLocal(),
                     onDragPreview = { delta -> onDragPreview(item.id, delta) },
-                    onReorder = if (isAnyChapterSelected && manga.isLocal() && onKomoraMove != null) {
+                    onReorder = if (isAnyChapterSelected && onKomoraMove != null) {
                         { delta -> onKomoraMove(item.id, delta) }
                     } else null,
                     onReorderScroll = { delta -> chapterListState.dispatchRawDelta(delta) },

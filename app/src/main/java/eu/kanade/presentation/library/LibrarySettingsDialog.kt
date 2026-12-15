@@ -131,10 +131,10 @@ private fun ColumnScope.FilterPage(
         val selected by preference.collectAsState()
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Vendor", modifier = Modifier.weight(1f))
-            TextButton(onClick = { preference.set(setOf("atoon", "dctoon", "other")) }) { Text("초기화") }
+            TextButton(onClick = { preference.set(eu.kanade.tachiyomi.ui.komora.VendorRegistry.allKeys) }) { Text("초기화") }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("atoon" to "Atoon", "dctoon" to "DCtoon", "other" to "기타").forEach { (id, label) ->
+            eu.kanade.tachiyomi.ui.komora.VendorRegistry.filterOptions.forEach { (id, label) ->
                 FilterChip(selected = id in selected, onClick = { preference.set(if (id in selected) selected - id else selected + id) }, label = { Text(label) })
             }
         }

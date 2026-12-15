@@ -126,8 +126,7 @@ import tachiyomi.domain.chapter.interactor.UpdateChapter
 import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.chapter.model.ChapterUpdate
 import tachiyomi.domain.chapter.repository.ChapterRepository
-import eu.kanade.tachiyomi.ui.komora.KomoraDownloadWorker
-import eu.kanade.tachiyomi.ui.komora.KomoraStorage
+import eu.kanade.tachiyomi.ui.komora.LocalWorkOperations
 import tachiyomi.domain.chapter.model.NoChaptersException
 import tachiyomi.domain.chapter.service.calculateChapterGap
 import tachiyomi.domain.chapter.service.getChapterSort
@@ -1480,10 +1479,7 @@ class MangaScreenModel(
         screenModelScope.launchNonCancellable {
             try {
                 successState?.let { state ->
-                    if (state.source.isLocal()) {
-                        KomoraDownloadWorker.exclusive {
-                            KomoraStorage.deleteFromDetail(state.manga.url, chapters)
-                        }
+                    if (LocalWorkOperations.delete(state.manga, chapters)) {
                         return@launchNonCancellable
                     }
                     // KMK -->
@@ -1689,24 +1685,11 @@ class MangaScreenModel(
      */
     fun moveKomoraChapter(id: Long, delta: Int) {
         val state = successState ?: return
-        if (state.manga.source != 0L || delta == 0) return
+        if (!LocalWorkOperations.supports(state.manga) || delta == 0) return
         screenModelScope.launchNonCancellable {
             try {
-                KomoraDownloadWorker.exclusive {
-                    val current = successState ?: return@exclusive
-                    val visible = current.processedChapters.map { it.chapter }
-                    val from = visible.indexOfFirst { it.id == id }
-                    if (from < 0) return@exclusive
-                    val to = (from + delta).coerceIn(0, visible.lastIndex)
-                    if (from == to) return@exclusive
-                    val all = current.chapters.map { it.chapter }.distinctBy { it.id }.sortedWith(getChapterSort(current.manga)).toMutableList()
-                    val source = all.indexOfFirst { it.id == id }
-                    val destination = all.indexOfFirst { it.id == visible[to].id }
-                    if (source < 0 || destination < 0) return@exclusive
-                    all.add(destination, all.removeAt(source))
-                    Injekt.get<ChapterRepository>().updateAll(all.mapIndexed { index, chapter -> ChapterUpdate(id = chapter.id, sourceOrder = index.toLong()) })
-                    val fresh = mangaRepository.getMangaByUrlAndSourceId(current.manga.url, 0L) ?: return@exclusive
-                    check(mangaRepository.update(MangaUpdate(id = fresh.id, chapterFlags = (fresh.chapterFlags and Manga.CHAPTER_SORTING_MASK.inv()) or Manga.CHAPTER_SORTING_CUSTOM)))
+                LocalWorkOperations.move(id, delta, mangaRepository) {
+                    successState?.let { LocalWorkOperations.OrderState(it.manga, it.processedChapters.map { row -> row.chapter }, it.chapters.map { row -> row.chapter }) }
                 }
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 snackbarHostState.showSnackbar(e.message ?: "회차 순서 저장 실패")

@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.ui.komora
 
+import eu.kanade.tachiyomi.ui.komora.atoon.AtoonVendor
 import android.app.Application
 import android.content.Context
 import androidx.compose.runtime.Composable
@@ -9,12 +10,6 @@ import cafe.adriel.voyager.navigator.Navigator
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.Page
-import eu.kanade.tachiyomi.ui.komora.atoon.AtoonSource
-import eu.kanade.tachiyomi.ui.komora.atoon.AtoonHomeScreen
-import eu.kanade.tachiyomi.ui.komora.atoon.AtoonRepository
-import eu.kanade.tachiyomi.ui.komora.atoon.AtoonUserData
-import eu.kanade.tachiyomi.ui.komora.atoon.AtoonDetailAuthors
-import eu.kanade.tachiyomi.ui.komora.atoon.AtoonPerformance
 import eu.kanade.tachiyomi.ui.reader.model.ReaderPage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -25,7 +20,6 @@ import kotlinx.coroutines.withContext
 import tachiyomi.domain.library.model.LibraryManga
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.MangaCover
-import tachiyomi.domain.manga.repository.MangaRepository
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.io.File
@@ -37,6 +31,7 @@ internal interface VendorAdapter {
     val coverTheme: Boolean get() = true
     val authorContent: (@Composable (String, (String) -> Unit) -> Unit)? get() = null
     val recordsReads: Boolean get() = false
+    val readerCountKey: String get() = "vendor_counted"
     fun initialize(application: Application) {}
     @Composable
     fun detail(context: Context, manga: Manga, navigator: Navigator): VendorDetail = VendorDetail()
@@ -45,36 +40,11 @@ internal interface VendorAdapter {
 }
 
 private object DefaultVendor : VendorAdapter
-private object DCtoonVendor : VendorAdapter {
-    override val source = DCtoonSource
-    override val key = "dctoon"
-    override val home: () -> Screen = { DCtoonWorksScreen() }
-}
-
-private object AtoonVendor : VendorAdapter {
-    override val source = AtoonSource
-    override val key = "atoon"
-    override val home: () -> Screen = { AtoonHomeScreen() }
-    override val coverTheme = false
-    override val recordsReads = true
-    override val authorContent: @Composable (String, (String) -> Unit) -> Unit = { author, click -> AtoonDetailAuthors(author, click) }
-    override fun initialize(application: Application) = AtoonPerformance.initialize(application)
-    @Composable
-    override fun detail(context: Context, manga: Manga, navigator: Navigator) = AtoonVendorDetail(context, manga, navigator)
-    override suspend fun coverFile(context: Context, cover: MangaCover): File? {
-        val manga = Injekt.get<MangaRepository>().getMangaById(cover.mangaId) ?: return null
-        val repo = AtoonRepository.get(context)
-        val comic = repo.comic(manga.url) ?: return null
-        val url = comic.coverUrl ?: return null
-        return repo.cachedImage(comic, url, "cover", emptySet())
-    }
-    override suspend fun recordRead(context: Context, manga: Manga) = AtoonUserData.read(context, manga.url)
-}
-
 internal object VendorRegistry {
     private val adapters = listOf(DCtoonVendor, AtoonVendor)
     val sources: List<Source> get() = adapters.mapNotNull { it.source }
-    val allKeys = setOf("atoon", "dctoon", "other")
+    val allKeys = adapters.map { it.key }.toSet() + DefaultVendor.key
+    val filterOptions = listOf(AtoonVendor.key to "Atoon", DCtoonVendor.key to "DCtoon", DefaultVendor.key to "기타")
     fun resolve(sourceId: Long): VendorAdapter = adapters.firstOrNull { it.source?.id == sourceId } ?: DefaultVendor
     fun initialize(application: Application) { adapters.forEach { it.initialize(application) } }
     suspend fun filterLibrary(context: Context, library: List<LibraryManga>, sourceFilter: Long?, selected: Set<String>): List<LibraryManga> {
@@ -86,7 +56,7 @@ internal object VendorRegistry {
         } else emptySet()
         return library.filter { row ->
             val key = when {
-                row.manga.source == AtoonSource.ID -> AtoonVendor.key
+                resolve(row.manga.source).key == AtoonVendor.key -> AtoonVendor.key
                 row.id in dcIds -> DCtoonVendor.key
                 else -> DefaultVendor.key
             }
@@ -100,14 +70,15 @@ internal val LocalVendorLibraryBadge = staticCompositionLocalOf<(@Composable (Ma
 internal class VendorReaderSession {
     private var job: Job? = null
     fun onPage(manga: Manga?, page: ReaderPage, incognito: Boolean, savedState: SavedStateHandle, scope: CoroutineScope) {
-        if (manga == null || !manga.favorite || incognito || savedState.get<Boolean>("atoon_counted") == true) return
+        if (manga == null || !manga.favorite || incognito) return
         val adapter = VendorRegistry.resolve(manga.source)
+        if (savedState.get<Boolean>(adapter.readerCountKey) == true) return
         if (!adapter.recordsReads) return
         job?.cancel()
         job = scope.launch {
             page.statusFlow.first { it == Page.State.Ready }
-            if (savedState.get<Boolean>("atoon_counted") != true) {
-                savedState["atoon_counted"] = true
+            if (savedState.get<Boolean>(adapter.readerCountKey) != true) {
+                savedState[adapter.readerCountKey] = true
                 withContext(NonCancellable) {
                     adapter.recordRead(Injekt.get<Application>(), manga)
                 }
