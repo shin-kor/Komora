@@ -56,7 +56,7 @@ internal fun AtoonGroupEditor(
                         value = names[url].orEmpty(),
                         onValueChange = { names = names + (url to it) },
                         label = { Text("표시 회차명") },
-                        placeholder = { Text(entry.chapter.name) },
+                        placeholder = { Text(entry.original?.chapterName ?: entry.chapter.name.ifBlank { work.manga.title }) },
                         singleLine = true, enabled = !busy,
                         modifier = Modifier.fillMaxWidth(),
                     )

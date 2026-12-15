@@ -53,7 +53,7 @@ internal object AtoonSource : HttpSource() {
         val updated = if (fetchDetails && registered?.favorite != true) comic.toManga() else manga
         val list = if (fetchChapters && chapters.isEmpty()) listOf(SChapter.create().apply {
             url = comic.toonId
-            name = comic.title
+            name = comic.chapterName
             chapter_number = 1f
         }) else chapters
         return SMangaUpdate(updated, list)

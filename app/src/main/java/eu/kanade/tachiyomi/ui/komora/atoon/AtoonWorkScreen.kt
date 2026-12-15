@@ -1,6 +1,10 @@
 package eu.kanade.tachiyomi.ui.komora.atoon
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -112,7 +116,7 @@ internal class AtoonWorkScreen(private val mangaId: Long) : Screen() {
                 dismissButton = { TextButton(onClick = { rating = null }) { Text("취소") } })
         }
         error?.let { message -> AlertDialog(onDismissRequest = { error = null }, title = { Text("Atoon") }, text = { Text(message) }, confirmButton = { TextButton(onClick = { error = null }) { Text("확인") } }) }
-        Scaffold(topBar = { AppBar(title = work?.manga?.title ?: "작품", navigateUp = { navigator.pop() }, actions = {
+        Scaffold(topBar = { AppBar(title = "작품 상세", navigateUp = { navigator.pop() }, actions = {
             val current = work
             if (current != null && AtoonLibraryRepository.isGroup(current.manga)) {
                 TextButton(enabled = !busy, onClick = { editing = true }) { Text("작품 관리") }
@@ -129,35 +133,48 @@ internal class AtoonWorkScreen(private val mangaId: Long) : Screen() {
                 else if (current == null) Text("서재 작품이 없습니다.", Modifier.padding(16.dp))
                 else LazyColumn {
                     item {
-                        Column(Modifier.padding(16.dp)) {
-                            Text(current.manga.title, style = androidx.compose.material3.MaterialTheme.typography.titleLarge)
-                            Text(current.chapters.flatMap { it.original?.authors.orEmpty() }.distinct().joinToString(", "))
-                            AtoonTagChips(current.chapters.flatMap { it.original?.tags.orEmpty() }.distinct(), preferences, onLongClick = { preference = "tag" to it }) { navigator.push(AtoonMainScreen("tag", it)) }
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            // Single original title is already present in the chapter row.
+                            if (current.chapters.size > 1) {
+                                Text(current.manga.title, style = MaterialTheme.typography.headlineSmall)
+                            }
+                            FilledTonalButton(
+                                onClick = {
+                                    val next = current.chapters.firstOrNull { !it.chapter.read } ?: current.chapters.firstOrNull()
+                                    next?.let { context.startActivity(ReaderActivity.newIntent(context, current.manga.id, it.chapter.id)) }
+                                },
+                                enabled = current.chapters.isNotEmpty(),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text(if (current.chapters.any { it.chapter.lastPageRead > 0 || it.chapter.read }) "이어 읽기" else "읽기 시작") }
                         }
                         AtoonRatingControl(current.manga, true)
-                        Text("전체 ${current.chapters.size}회차", Modifier.padding(16.dp))
+                        Text("회차 ${current.chapters.size}개 · 읽음 ${current.chapters.count { it.chapter.read }}개",
+                            Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.titleSmall)
+                        HorizontalDivider()
                     }
                     items(current.chapters, key = { it.chapter.id }) { entry ->
                         val chapter = entry.chapter
                         val comic = entry.original
                         val open = { context.startActivity(ReaderActivity.newIntent(context, current.manga.id, chapter.id)) }
                         if (comic == null) {
-                            TextButton(onClick = open) { Text(aliases[chapter.url] ?: chapter.name) }
+                            TextButton(onClick = open) { Text(aliases[chapter.url]?.takeIf { it.isNotBlank() } ?: chapter.name.takeIf { it.isNotBlank() && it != "1화" } ?: current.manga.title) }
                         } else {
                             val value = users[comic.toonId] ?: entry.user
                             AtoonComicItem(
                                 repo = repo, comic = comic, coverWidth = width, preferences = preferences,
-                                title = aliases[chapter.url] ?: chapter.name.takeUnless { it == "1화" } ?: comic.title,
+                                title = aliases[chapter.url]?.takeIf { it.isNotBlank() } ?: comic.chapterName,
                                 onOpen = open, onPreview = { preview = comic },
                                 onArtist = { navigator.push(AtoonMainScreen("artist", it)) },
                                 onTag = { navigator.push(AtoonMainScreen("tag", it)) },
                                 onPreference = { kind, display -> preference = kind to display },
                                 trailing = { TextButton(onClick = { navigator.push(AtoonOriginalScreen(comic.toonId)) }) { Text("정보") } },
                                 footer = {
-                                    TextButton(onClick = { rating = comic }) {
-                                        Text("${(1..5).joinToString("") { if (it <= (value.rating ?: 0)) "★" else "☆" }} · 열람 ${value.reads}회")
+                                    TextButton(onClick = { rating = comic }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 0.dp, vertical = 2.dp)) {
+                                        Text("${(1..5).joinToString("") { if (it <= (value.rating ?: 0)) "★" else "☆" }} · ${value.reads}회", style = MaterialTheme.typography.bodySmall)
                                     }
-                                    Text(if (chapter.read) "읽음" else if (chapter.lastPageRead > 0) "읽는 중 · ${chapter.lastPageRead + 1}페이지" else "안 읽음")
+                                    Text(if (chapter.read) "읽음" else if (chapter.lastPageRead > 0) "읽는 중 · ${chapter.lastPageRead + 1}페이지" else "안 읽음",
+                                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 },
                             )
                         }

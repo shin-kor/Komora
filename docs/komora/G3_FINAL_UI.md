@@ -1,0 +1,5 @@
+# Collection final stabilization and detail UI
+- Durable alias operation journal uses the existing v8 journal table. New group UUID identifies committed merges; editing compares the expected common DB state. Alias replacement and retired alias cleanup replay in one SQLite transaction. Old physical merge journal remains readable. No common DB or download file deletion.
+- New Atoon chapter names default to the original title; list and editor display original title even for old blank/1화 rows, with custom alias first. Existing persisted names remain untouched because downloads use them for paths.
+- Detail UI uses a neutral toolbar, removes redundant aggregate tags/authors and repeated single-work title, adds read/continue action and compact chapter status. Group title remains distinct from original titles.
+- Device functional tests of prior build reported successful by user. New build needs regression on downloaded originals, group remerge, detach, restart, and aliases. Cross-DB recovery uses expected common state, not a distributed transaction. Old physical merge compatibility retained. No backup feature added.

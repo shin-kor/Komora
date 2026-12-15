@@ -98,7 +98,7 @@ internal suspend fun ensureAtoonChapter(comic: AtoonComic): Pair<Manga, Chapter>
         ?: chapters.addAll(listOf(Chapter.create().copy(
             mangaId = manga.id,
             url = comic.toonId,
-            name = comic.title,
+            name = comic.chapterName,
             chapterNumber = 1.0,
             dateFetch = System.currentTimeMillis(),
         ))).single()

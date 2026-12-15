@@ -76,11 +76,7 @@ internal object AtoonUserData {
     } }
     suspend fun merge(context: Context, ids: Set<Long>, targetId: Long) = withContext(Dispatchers.IO) { lock.withLock {
         val db = AtoonRepository.get(context).db
-        // Group aliases use original URLs, so they can be inherited without changing files.
-        val inherited = ids.sorted().flatMap { db.aliases(it).entries }.associate { it.key to it.value }
         val groupId = AtoonMergeService.merge(context, db, ids, targetId)
-        val members = AtoonLibraryRepository.chapters(Injekt.get<MangaRepository>().getMangaById(groupId)).map { it.url }.toSet()
-        db.replaceAliases(groupId, inherited.filterKeys { it in members })
         works.value = db.userData()
         mangaWorks.value = AtoonLibraryRepository.workStats(db)
         groupId
@@ -94,8 +90,7 @@ internal object AtoonUserData {
     suspend fun editGroup(context: Context, groupId: Long, title: String, cover: Long?, order: List<Long>, detached: Map<Long, Boolean>, aliases: Map<String, String>): Boolean = withContext(Dispatchers.IO) { lock.withLock {
         val db = AtoonRepository.get(context).db
         AtoonMergeService.recover(db)
-        val retained = AtoonMergeService.edit(groupId, title, cover, order, detached)
-        db.replaceAliases(groupId, if (retained) aliases else emptyMap())
+        val retained = AtoonMergeService.edit(db, groupId, title, cover, order, detached, aliases)
         mangaWorks.value = AtoonLibraryRepository.workStats(db)
         retained
     } }

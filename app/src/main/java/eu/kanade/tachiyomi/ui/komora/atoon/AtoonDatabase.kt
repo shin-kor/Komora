@@ -68,6 +68,22 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
         }
     }
 
+    // The common database has committed: replay aliases and cleanup in one local transaction.
+    fun finishAliasOperation(groupId: Long, names: Map<String, String>, retired: List<Long>) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            replaceAliases(groupId, names)
+            retired.filter { it != groupId }.forEach { id ->
+                db.delete("group_alias", "group_id=?", arrayOf(id.toString()))
+            }
+            clearMerge()
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun seedGroupRating(groupId: Long, legacyId: Long) {
         writableDatabase.execSQL("INSERT OR IGNORE INTO manga_user(manga_id,read_count,rating) SELECT ?,0,rating FROM manga_user WHERE manga_id=?", arrayOf(groupId, legacyId))
     }
