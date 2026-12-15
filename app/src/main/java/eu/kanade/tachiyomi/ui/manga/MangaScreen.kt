@@ -222,7 +222,7 @@ class MangaScreen(
 
         val seedColor = successState.seedColor
         TachiyomiTheme(
-            seedColor = seedColor.takeIf { screenModel.themeCoverBased },
+            seedColor = seedColor.takeIf { screenModel.themeCoverBased && successState.manga.source != AtoonSource.ID },
         ) {
             content()
         }
@@ -409,12 +409,7 @@ class MangaScreen(
             },
             directTagSearch = successState.manga.source == AtoonSource.ID,
             onAuthorClick = if (successState.manga.source == AtoonSource.ID) ({ author ->
-                val authors = atoonComic?.authors.orEmpty().ifEmpty { author.split(",").map(String::trim).filter(String::isNotBlank) }
-                if (authors.size <= 1) {
-                    navigator.push(AtoonMainScreen("artist", authors.firstOrNull() ?: author))
-                } else {
-                    showAtoonAuthors = true
-                }
+                navigator.push(AtoonMainScreen("artist", author))
             }) else null,
             onFilterButtonClicked = screenModel::showSettingsDialog,
             onRefresh = screenModel::fetchAllFromSource,

@@ -32,6 +32,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -166,14 +168,17 @@ internal fun AtoonPreviewDialog(
                 }
                 info == null -> CircularProgressIndicator()
                 else -> {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxWidth().height(420.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        item { Text(info.comic.title, style = MaterialTheme.typography.titleSmall) }
-                        if (samples.isEmpty()) item { Text("미리보기 없음") }
+                    Column(Modifier.fillMaxWidth().height(420.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(info.comic.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        if (samples.isEmpty()) Text("미리보기 없음")
+                        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
+                            val imageWidth = maxWidth
+                            LazyRow(
+                                modifier = Modifier.fillMaxSize(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
                         items(samples, key = { it.index }) { page ->
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Column(Modifier.width(imageWidth).fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
                                 val bitmap by produceState<Bitmap?>(repo.readyBitmap(info.comic, page.url), page.url, retry) {
                                     try {
                                         if (value == null) value = repo.decodePreview(info.comic, page.url)
@@ -193,12 +198,14 @@ internal fun AtoonPreviewDialog(
                                 }
                                 if (image != null) {
                                     Image(image.asImageBitmap(), contentDescription = "미리보기",
-                                        modifier = Modifier.fillMaxWidth().height(240.dp), contentScale = ContentScale.Fit)
+                                        modifier = Modifier.fillMaxWidth().weight(1f), contentScale = ContentScale.Fit)
                                 } else {
                                     CachedDetailImage(repo, info.comic, page.url, "sample",
-                                        Modifier.fillMaxWidth().height(240.dp), generation)
+                                        Modifier.fillMaxWidth().weight(1f), generation)
                                 }
-                                Text("${page.index + 1} 페이지")
+                                Text("${page.index + 1} 페이지", modifier = Modifier.padding(top = 6.dp))
+                            }
+                        }
                             }
                         }
                     }

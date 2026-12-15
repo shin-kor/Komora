@@ -332,7 +332,7 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
                                     comic.authors.forEach { author ->
                                         Text(author, modifier = Modifier.combinedClickable(onClick = { navigator.push(AtoonMainScreen("artist", author)) }, onLongClick = { editPreference = "artist" to author }), style = MaterialTheme.typography.bodyMedium, color = preferences.firstOrNull { it.kind == "artist" && it.name == AtoonUserData.key(author) }?.let { Color(it.color) } ?: MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
-                                    Text(listOf(comic.language, comic.category, comic.date).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+                                    Text(listOf(comic.language, comic.category, comic.date).joinToString(" · "), modifier = Modifier.padding(top = 6.dp, bottom = 6.dp), style = MaterialTheme.typography.bodySmall)
                                     AtoonTagChips(comic.tags, preferences, onLongClick = { editPreference = "tag" to it }) { tag -> navigator.push(AtoonMainScreen("tag", tag)) }
                                 }
                             }
