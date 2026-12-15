@@ -171,6 +171,22 @@ internal class AtoonRepository private constructor(private val context: Context)
         page.copy(comics = stored)
     }
 
+    private val pageCountPrefs = context.getSharedPreferences("atoon-page-counts", 0)
+    private val pageCounts = kotlinx.coroutines.flow.MutableStateFlow<Map<String, Int>>(emptyMap())
+
+    fun pageCountUpdates() = pageCounts
+
+    fun knownPageCount(id: String): Int? = pageCountPrefs.getInt(id, 0).takeIf { it > 0 }
+
+    @Synchronized
+    fun rememberPageCount(id: String, count: Int) {
+        if (count !in 1..5000) return
+        val editor = pageCountPrefs.edit()
+        if (pageCountPrefs.all.size >= 2000 && !pageCountPrefs.contains(id)) editor.clear()
+        editor.putInt(id, count).apply()
+        pageCounts.value = (pageCounts.value + (id to count)).entries.toList().takeLast(500).associate { it.key to it.value }
+    }
+
     suspend fun comic(id: String): AtoonComic? = withContext(Dispatchers.IO) { db.comics(listOf(id)).firstOrNull() }
 
     suspend fun workDetail(comic: AtoonComic, refresh: Boolean = false): AtoonWorkDetail = withContext(Dispatchers.IO) {
