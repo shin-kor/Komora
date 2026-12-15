@@ -165,6 +165,7 @@ internal fun AtoonPreviewDialog(
             val loaded = repo.workDetail(comic, refresh = retry > 0)
             samples = repo.previewSamples(loaded)
             detail = loaded
+            repo.resolvePageCount(comic, loaded)
             AtoonDiagnostics.add("Preview metadata ready: ${SystemClock.elapsedRealtime() - started} ms")
         } catch (e: CancellationException) {
             throw e
