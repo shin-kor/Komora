@@ -1,6 +1,9 @@
 package eu.kanade.tachiyomi.ui.komora.atoon
 
 import android.app.Application
+import android.os.SystemClock
+import android.os.Handler
+import android.os.Looper
 import android.view.View
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -98,6 +101,7 @@ internal object AtoonSource : HttpSource() {
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
+        AtoonReaderPages.invalidateImage(page)
         AtoonDiagnostics.add("Reader image request failure: page ${page.number}; ${e.javaClass.simpleName}: ${e.message}")
         throw e
     }
@@ -131,6 +135,30 @@ internal fun AtoonComic.toManga(): SManga = SManga.create().also {
 internal object AtoonReaderPages {
     private val readerPath = Regex("/reader/([0-9]+)[.]html")
     private val renderLock = Mutex()
+    private const val CACHE_TTL = 10 * 60_000L
+    private data class Cached<T>(val value: T, val time: Long)
+    private val pageCounts = android.util.LruCache<String, Cached<List<Int>>>(32)
+    private val imageUrls = android.util.LruCache<String, Cached<String>>(500)
+    private val handler = Handler(Looper.getMainLooper())
+    private var reusableView: WebView? = null
+    private val idleRelease = Runnable { releaseView() }
+
+    private fun releaseView() {
+        handler.removeCallbacks(idleRelease)
+        val view = reusableView ?: return
+        reusableView = null
+        try {
+            view.stopLoading()
+            view.destroy()
+        } finally { AtoonPerformance.viewClosed() }
+    }
+
+    private fun <T : Any> fresh(cache: android.util.LruCache<String, Cached<T>>, key: String): T? {
+        val entry = cache.get(key) ?: return null
+        if (SystemClock.elapsedRealtime() - entry.time < CACHE_TTL) return entry.value
+        cache.remove(key)
+        return null
+    }
 
     private fun sameOrigin(a: HttpUrl, b: HttpUrl): Boolean =
         a.scheme == b.scheme && a.host == b.host && a.port == b.port
@@ -151,7 +179,7 @@ internal object AtoonReaderPages {
 
     suspend fun pagesFromId(comicId: String): List<Page> {
         val reader = readerUrl(comicId)
-        val numbers = render(reader, "page list") { webView ->
+        val numbers = fresh(pageCounts, comicId) ?: render(reader, "page list") { webView ->
             val raw = evaluate(webView, """
                 (() => {
                     const values = Array.from(document.querySelectorAll('#single-page-select option'))
@@ -165,6 +193,7 @@ internal object AtoonReaderPages {
             if (value.isNullOrBlank()) null else value.split(',').mapNotNull { it.toIntOrNull() }
                 .takeIf { it.isNotEmpty() && it.size <= 5000 && it == (1..it.size).toList() }
         }
+        if (fresh(pageCounts, comicId) == null) pageCounts.put(comicId, Cached(numbers, SystemClock.elapsedRealtime()))
         AtoonDiagnostics.add("Reader page list: ${numbers.size}; work: $comicId")
         return numbers.map { number ->
             Page(number - 1, reader.newBuilder().fragment(number.toString()).build().toString())
@@ -175,6 +204,8 @@ internal object AtoonReaderPages {
         val expected = checkNotNull(page.url.toHttpUrlOrNull())
         require(expected.isHttps && readerPath.matches(expected.encodedPath))
         require(expected.fragment?.toIntOrNull() == page.index + 1)
+        val key = expected.toString()
+        fresh(imageUrls, key)?.let { return it }
         return render(expected, "image page ${page.number}") { webView ->
             val raw = evaluate(webView, """
                 (() => {
@@ -206,6 +237,7 @@ internal object AtoonReaderPages {
             """.trimIndent())
             (JSONTokener(raw).nextValue() as? String)?.toHttpUrlOrNull()?.takeIf { it.isHttps }?.toString()
         }.also {
+            imageUrls.put(key, Cached(it, SystemClock.elapsedRealtime()))
             AtoonDiagnostics.add("Reader image resolved: page ${page.number}; host=${it.toHttpUrlOrNull()?.host}; format=${it.substringBefore('?').substringAfterLast('.')}")
         }
     }
@@ -216,8 +248,12 @@ internal object AtoonReaderPages {
         extract: suspend (WebView) -> T?,
     ): T = renderLock.withLock {
         withContext(Dispatchers.Main) {
-            val webView = WebView(Injekt.get<Application>())
-            AtoonPerformance.viewOpened()
+            handler.removeCallbacks(idleRelease)
+            val webView = reusableView ?: WebView(Injekt.get<Application>()).also {
+                reusableView = it
+                AtoonPerformance.viewOpened()
+            }
+            var succeeded = false
             try {
                 webView.settings.javaScriptEnabled = true
                 webView.settings.domStorageEnabled = true
@@ -247,12 +283,12 @@ internal object AtoonReaderPages {
                     }
                 }
                 AtoonDiagnostics.add("Reader WebView load: $stage; $expected")
-                webView.loadUrl(expected.toString())
+                if (webView.url != expected.toString()) webView.loadUrl(expected.toString())
                 var previous: T? = null
                 var stable = 0
                 val result = withTimeoutOrNull(30000L) {
                     while (true) {
-                        delay(500)
+                        delay(200)
                         check(failure == null) { "Reader 조회 실패: $failure" }
                         val current = webView.url?.toHttpUrlOrNull() ?: continue
                         if (!sameOrigin(current, expected) || current.encodedPath != expected.encodedPath ||
@@ -266,15 +302,21 @@ internal object AtoonReaderPages {
                     @Suppress("UNREACHABLE_CODE")
                     error("Reader unavailable")
                 }
-                checkNotNull(result) {
+                val resolved = checkNotNull(result) {
                     AtoonDiagnostics.add("Reader timeout: $stage; current=${webView.url}")
                     "Reader 조회 시간 초과: $stage"
                 }
+                succeeded = true
+                resolved
             } finally {
-                webView.stopLoading()
-                try { webView.destroy() } finally { AtoonPerformance.viewClosed() }
+                if (succeeded) handler.postDelayed(idleRelease, 15_000L)
+                else releaseView()
             }
         }
+    }
+
+    fun invalidateImage(page: Page) {
+        imageUrls.remove(page.url)
     }
 
     private suspend fun evaluate(webView: WebView, script: String): String =
