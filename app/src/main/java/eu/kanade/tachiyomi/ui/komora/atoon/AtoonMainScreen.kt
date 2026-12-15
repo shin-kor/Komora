@@ -41,8 +41,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.graphics.Color
 import tachiyomi.domain.manga.repository.MangaRepository
-import tachiyomi.domain.category.interactor.GetCategories
-import tachiyomi.domain.library.service.LibraryPreferences
 import eu.kanade.domain.manga.interactor.UpdateManga
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -73,6 +71,7 @@ import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.util.Screen
 import eu.kanade.tachiyomi.ui.webview.WebViewScreen
 import eu.kanade.tachiyomi.ui.manga.MangaScreen
+import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.map
@@ -123,7 +122,6 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
         val preferences by AtoonUserData.preferences.collectAsState()
         var editPreference by remember { mutableStateOf<Pair<String, String>?>(null) }
         var removeComic by remember { mutableStateOf<AtoonComic?>(null) }
-        var chooseCategory by remember { mutableStateOf<Pair<AtoonComic, List<tachiyomi.domain.category.model.Category>>?>(null) }
         var favoriteBusy by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) { AtoonUserData.load(context) }
         val state = rememberLazyListState(if (runtime.rows.isEmpty()) 0 else savedIndex, if (runtime.rows.isEmpty()) 0 else savedOffset)
@@ -142,7 +140,8 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
             savedOffset = state.firstVisibleItemScrollOffset
             scope.launch {
                 try {
-                    navigator.push(AtoonOriginalScreen(comic.toonId))
+                    val (manga, chapter) = ensureAtoonChapter(comic)
+                    context.startActivity(ReaderActivity.newIntent(context, manga.id, chapter.id))
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -152,23 +151,15 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
                 }
             }
         }
-        fun changeFavorite(comic: AtoonComic, add: Boolean, category: Long? = null) {
+        fun changeFavorite(comic: AtoonComic, add: Boolean) {
             if (favoriteBusy) return
             favoriteBusy = true
             scope.launch {
                 try {
                     if (add) {
                         if (AtoonLibraryRepository.owner(comic.toonId) != null) return@launch
-                        val categories = Injekt.get<GetCategories>().await()
-                        val defaultId = Injekt.get<LibraryPreferences>().defaultCategory().get().toLong()
-                        val default = categories.firstOrNull { it.id == defaultId }
-                        if (category == null && default == null && defaultId != 0L && categories.isNotEmpty()) {
-                            chooseCategory = comic to categories
-                            return@launch
-                        }
                         val (manga, _) = ensureAtoonChapter(comic)
-                        val selected = category ?: default?.id
-                        mangas.setMangaCategories(manga.id, listOfNotNull(selected?.takeIf { it != 0L }))
+                        mangas.setMangaCategories(manga.id, emptyList())
                         check(Injekt.get<UpdateManga>().awaitUpdateFavorite(manga.id, true))
                         AtoonUserData.seedWork(context, manga)
                     } else {
@@ -383,7 +374,6 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
         }
         editPreference?.let { (kind, display) -> AtoonPreferenceDialog(kind, display) { editPreference = null } }
         removeComic?.let { comic -> AlertDialog(onDismissRequest = { removeComic = null }, title = { Text("서재에서 제거") }, text = { Text(comic.title) }, confirmButton = { TextButton(onClick = { removeComic = null; changeFavorite(comic, false) }) { Text("제거") } }, dismissButton = { TextButton(onClick = { removeComic = null }) { Text("취소") } }) }
-        chooseCategory?.let { (comic, categories) -> AlertDialog(onDismissRequest = { chooseCategory = null }, title = { Text("카테고리 선택") }, text = { Column { TextButton(onClick = { chooseCategory = null; changeFavorite(comic, true, 0L) }) { Text("기본") }; categories.filter { it.id != 0L }.forEach { category -> TextButton(onClick = { chooseCategory = null; changeFavorite(comic, true, category.id) }) { Text(category.name) } } } }, confirmButton = { TextButton(onClick = { chooseCategory = null }) { Text("취소") } }) }
         Scaffold(topBar = {
             Column {
             AppBar(title = when (searchKind) { "artist" -> "작가: $searchValue"; "tag" -> "태그: $searchValue"; else -> "최신목록" }, navigateUp = { navigator.pop() }, actions = {
