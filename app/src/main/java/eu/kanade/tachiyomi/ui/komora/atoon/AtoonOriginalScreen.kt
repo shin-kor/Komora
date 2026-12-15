@@ -109,6 +109,7 @@ private fun OriginalContent(toonId: String, initial: AtoonComic? = null, onDismi
                 else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                     AtoonComicItem(
                         repo = repo, comic = original, coverWidth = width, preferences = preferences,
+                        fullTitle = true,
                         onOpen = { open(true) }, onPreview = { preview = true },
                         onArtist = { onDismiss?.invoke(); navigator.push(AtoonMainScreen("artist", it)) },
                         onTag = { onDismiss?.invoke(); navigator.push(AtoonMainScreen("tag", it)) },
