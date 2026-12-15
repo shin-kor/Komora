@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -88,6 +89,7 @@ internal fun AtoonComicItem(
     trailing: @Composable () -> Unit = {},
     footer: @Composable () -> Unit = {},
     onDetail: (() -> Unit)? = null,
+    fullTitle: Boolean = false,
 ) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
@@ -126,9 +128,9 @@ internal fun AtoonComicItem(
                 }
             },
         )
-        Column(Modifier.weight(1f).combinedClickable(onClick = { onOpen() }, onLongClick = onDetail)) {
+        Column(Modifier.weight(1f).heightIn(min = coverWidth * 1.5f).combinedClickable(onClick = { onOpen() }, onLongClick = onDetail)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = if (fullTitle) Int.MAX_VALUE else 2, overflow = if (fullTitle) TextOverflow.Clip else TextOverflow.Ellipsis)
                 trailing()
 
             }
