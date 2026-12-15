@@ -17,6 +17,10 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -168,7 +172,7 @@ internal class AtoonWorkScreen(private val mangaId: Long) : Screen() {
                                 onArtist = { navigator.push(AtoonMainScreen("artist", it)) },
                                 onTag = { navigator.push(AtoonMainScreen("tag", it)) },
                                 onPreference = { kind, display -> preference = kind to display },
-                                trailing = { TextButton(onClick = { navigator.push(AtoonOriginalScreen(comic.toonId)) }) { Text("정보") } },
+                                trailing = { IconButton(onClick = { navigator.push(AtoonOriginalScreen(comic.toonId)) }) { Icon(Icons.Outlined.ErrorOutline, contentDescription = "정보") } },
                                 footer = {
                                     TextButton(onClick = { rating = comic }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 0.dp, vertical = 2.dp)) {
                                         Text("${(1..5).joinToString("") { if (it <= (value.rating ?: 0)) "★" else "☆" }} · ${value.reads}회", style = MaterialTheme.typography.bodySmall)
