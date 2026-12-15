@@ -17,9 +17,6 @@ import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.coil.MangaCoverFetcher.Companion.USE_CUSTOM_COVER_KEY
 import eu.kanade.tachiyomi.network.await
 import eu.kanade.tachiyomi.source.online.HttpSource
-import eu.kanade.tachiyomi.ui.komora.atoon.AtoonSource
-import eu.kanade.tachiyomi.ui.komora.atoon.AtoonRepository
-import tachiyomi.domain.manga.repository.MangaRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -96,19 +93,13 @@ class MangaCoverFetcher(
             }
         }
 
-        if (mangaCover.sourceId == AtoonSource.ID && options.networkCachePolicy.readEnabled) {
+        if (options.networkCachePolicy.readEnabled) {
             try {
-                val manga = Injekt.get<MangaRepository>().getMangaById(mangaCover.mangaId)
-                val repo = AtoonRepository.get(options.context)
-                val comic = manga?.let { repo.comic(it.url) }
-                if (comic != null && comic.coverUrl != null) {
-                    val file = repo.cachedImage(comic, comic.coverUrl, "cover", emptySet())
-                    return fileLoader(file)
-                }
+                eu.kanade.tachiyomi.ui.komora.VendorRegistry.resolve(mangaCover.sourceId).coverFile(options.context, mangaCover)?.let { return fileLoader(it) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                logcat(LogPriority.WARN, e) { "Atoon cover cache fetch failed" }
+                logcat(LogPriority.WARN, e) { "Vendor cover cache fetch failed" }
             }
         }
 

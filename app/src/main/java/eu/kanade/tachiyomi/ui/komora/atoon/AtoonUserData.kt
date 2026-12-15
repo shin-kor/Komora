@@ -52,8 +52,6 @@ import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import tachiyomi.presentation.core.components.material.Scaffold
 
-internal val AtoonLibraryScope = androidx.compose.runtime.staticCompositionLocalOf { false }
-
 internal data class AtoonPreference(val kind: String, val name: String, val display: String, val color: Int)
 internal data class AtoonWorkUser(val reads: Long = 0, val rating: Int? = null)
 
@@ -61,11 +59,15 @@ internal object AtoonUserData {
     val preferences = MutableStateFlow(emptyList<AtoonPreference>())
     val works = MutableStateFlow(emptyMap<String, AtoonWorkUser>())
     private val lock = Mutex()
+    private var loaded = false
     fun key(value: String) = value.trim().lowercase(java.util.Locale.ROOT)
     suspend fun load(context: Context) = withContext(Dispatchers.IO) { lock.withLock {
-        val db = AtoonRepository.get(context).db
-        preferences.value = db.preferences()
-        works.value = db.userData()
+        if (!loaded) {
+            val db = AtoonRepository.get(context).db
+            preferences.value = db.preferences()
+            works.value = db.userData()
+            loaded = true
+        }
     } }
     suspend fun preference(context: Context, kind: String, display: String, color: Int?) = withContext(Dispatchers.IO) { lock.withLock {
         val db = AtoonRepository.get(context).db

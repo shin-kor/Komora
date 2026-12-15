@@ -104,7 +104,7 @@ internal class AtoonHomeScreen : Screen() {
                             state.isLibraryEmpty -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                                 Text("등록한 Atoon 작품이 없습니다.")
                             }
-                            else -> androidx.compose.runtime.CompositionLocalProvider(AtoonLibraryScope provides true) { LibraryContent(
+                            else -> androidx.compose.runtime.CompositionLocalProvider(eu.kanade.tachiyomi.ui.komora.LocalVendorLibraryBadge provides { manga: tachiyomi.domain.manga.model.Manga -> AtoonRatingControl(manga) }) { LibraryContent(
                                 categories = state.displayedCategories,
                                 activeCategoryIndex = state.coercedActiveCategoryIndex,
                                 searchQuery = null,

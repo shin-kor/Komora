@@ -10,9 +10,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
-import eu.kanade.tachiyomi.ui.komora.atoon.AtoonSource
-import eu.kanade.tachiyomi.ui.komora.atoon.AtoonUserData
-import eu.kanade.tachiyomi.ui.komora.atoon.AtoonPreferenceDialog
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -400,8 +397,8 @@ fun ExpandableMangaDescription(
                 .clickableNoIndication { onExpanded(!expanded) },
         )
         val tags = tagsProvider()
-        if (!tags.isNullOrEmpty() && directTagSearch) {
-            AtoonDetailTags(tags, expanded, onTagSearch)
+        if (!tags.isNullOrEmpty() && directTagSearch && eu.kanade.tachiyomi.ui.komora.LocalVendorDetail.current.tagContent != null) {
+            eu.kanade.tachiyomi.ui.komora.LocalVendorDetail.current.tagContent?.invoke(tags, expanded, onTagSearch)
         } else if (!tags.isNullOrEmpty()) {
             Box(
                 modifier = Modifier
@@ -577,7 +574,7 @@ private fun MangaAndSourceTitlesLarge(
             onAuthorClick = onAuthorClick,
             title = manga.title,
             author = manga.author,
-            atoon = manga.source == AtoonSource.ID,
+            vendorAuthorContent = eu.kanade.tachiyomi.ui.komora.VendorRegistry.resolve(manga.source).authorContent,
             artist = manga.artist,
             status = manga.status,
             sourceName = sourceName,
@@ -678,7 +675,7 @@ private fun MangaAndSourceTitlesSmall(
                 onAuthorClick = onAuthorClick,
             title = manga.title,
                 author = manga.author,
-            atoon = manga.source == AtoonSource.ID,
+            vendorAuthorContent = eu.kanade.tachiyomi.ui.komora.VendorRegistry.resolve(manga.source).authorContent,
                 artist = manga.artist,
                 status = manga.status,
                 sourceName = sourceName,
@@ -700,7 +697,7 @@ private fun MangaAndSourceTitlesSmall(
 @Composable
 private fun ColumnScope.MangaContentInfo(
     onAuthorClick: ((String) -> Unit)? = null,
-    atoon: Boolean = false,
+    vendorAuthorContent: (@Composable (String, (String) -> Unit) -> Unit)? = null,
     title: String,
     author: String?,
     artist: String?,
@@ -770,19 +767,8 @@ private fun ColumnScope.MangaContentInfo(
 
     Spacer(modifier = Modifier.height(2.dp))
 
-    if (atoon && !author.isNullOrBlank()) {
-        val prefs by AtoonUserData.preferences.collectAsState()
-        var editAuthor by remember { mutableStateOf<String?>(null) }
-        androidx.compose.runtime.LaunchedEffect(Unit) { AtoonUserData.load(context) }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            author.split(",").map(String::trim).filter(String::isNotBlank).forEach { name ->
-                val pref = prefs.firstOrNull { it.kind == "artist" && it.name == AtoonUserData.key(name) }
-                Text(name, style = MaterialTheme.typography.titleSmall,
-                    color = pref?.let { Color(it.color) } ?: MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.combinedClickable(onClick = { onAuthorClick?.invoke(name) }, onLongClick = { editAuthor = name }).padding(vertical = 2.dp))
-            }
-        }
-        editAuthor?.let { AtoonPreferenceDialog("artist", it) { editAuthor = null } }
+    if (!author.isNullOrBlank() && vendorAuthorContent != null) {
+        vendorAuthorContent(author, onAuthorClick ?: {})
     } else Row(
         modifier = Modifier.secondaryItemAlpha(),
         horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.extraSmall),
@@ -1089,35 +1075,4 @@ private fun RowScope.MangaActionButton(
             )
         }
     }
-}
-
-
-@Composable
-private fun AtoonDetailTags(tags: List<String>, expanded: Boolean, onClick: (String) -> Unit) {
-    val context = LocalContext.current
-    val preferences by AtoonUserData.preferences.collectAsState()
-    val preferred = remember(preferences) { preferences.filter { it.kind == "tag" }.associateBy { it.name } }
-    val ordered = remember(tags, preferred) { tags.sortedByDescending { AtoonUserData.key(it) in preferred } }
-    var editing by remember { mutableStateOf<String?>(null) }
-    androidx.compose.runtime.LaunchedEffect(Unit) { AtoonUserData.load(context) }
-    val chip: @Composable (String) -> Unit = { tag ->
-        val pref = preferred[AtoonUserData.key(tag)]
-        val color = pref?.let { Color(it.color) }
-        Text(tag, modifier = Modifier.clip(RoundedCornerShape(8.dp))
-            .background(color?.copy(alpha = 0.20f) ?: MaterialTheme.colorScheme.secondaryContainer)
-            .combinedClickable(onClick = { onClick(tag) }, onLongClick = { editing = tag })
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-            style = MaterialTheme.typography.labelMedium,
-            color = color ?: MaterialTheme.colorScheme.onSecondaryContainer)
-    }
-    if (expanded) {
-        FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            ordered.forEach { chip(it) }
-        }
-    } else {
-        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(ordered) { chip(it) }
-        }
-    }
-    editing?.let { AtoonPreferenceDialog("tag", it) { editing = null } }
 }

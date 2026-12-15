@@ -12,13 +12,14 @@ import eu.kanade.tachiyomi.ui.komora.atoon.AtoonComic
 import eu.kanade.tachiyomi.ui.komora.atoon.AtoonMainScreen
 import eu.kanade.tachiyomi.ui.komora.atoon.AtoonPreviewDialog
 import eu.kanade.tachiyomi.ui.komora.atoon.AtoonRepository
-import eu.kanade.tachiyomi.ui.komora.atoon.AtoonSource
 import tachiyomi.domain.manga.model.Manga
 
 internal data class VendorDetail(
     val onTagSearch: ((String) -> Unit)? = null,
     val onAuthorClick: ((String) -> Unit)? = null,
     val onCoverLongClick: (() -> Unit)? = null,
+    val tagContent: (@Composable (List<String>, Boolean, (String) -> Unit) -> Unit)? = null,
+    val ratingContent: (@Composable (Manga, Boolean) -> Unit)? = null,
 )
 
 @Composable
@@ -27,17 +28,12 @@ internal fun rememberVendorDetail(
     manga: Manga,
     origins: List<String>,
     navigator: Navigator,
-): VendorDetail = when {
-    manga.source == AtoonSource.ID -> AtoonVendorDetail(context, manga, navigator)
-    manga.source == 0L && origins.isNotEmpty() -> DCtoonVendorDetail()
-    else -> VendorDetail()
-}
+): VendorDetail = VendorRegistry.resolve(manga.source).detail(context, manga, navigator)
+
+internal val LocalVendorDetail = androidx.compose.runtime.staticCompositionLocalOf { VendorDetail() }
 
 @Composable
-private fun DCtoonVendorDetail(): VendorDetail = VendorDetail()
-
-@Composable
-private fun AtoonVendorDetail(context: Context, manga: Manga, navigator: Navigator): VendorDetail {
+internal fun AtoonVendorDetail(context: Context, manga: Manga, navigator: Navigator): VendorDetail {
     val repo = remember(context) { AtoonRepository.get(context) }
     var comic by remember(manga.id) { mutableStateOf<AtoonComic?>(null) }
     var showPreview by remember(manga.id) { mutableStateOf(false) }
@@ -49,6 +45,8 @@ private fun AtoonVendorDetail(context: Context, manga: Manga, navigator: Navigat
         comic?.let { AtoonPreviewDialog(repo, it) { showPreview = false } }
     }
     return VendorDetail(
+        tagContent = { tags, expanded, click -> eu.kanade.tachiyomi.ui.komora.atoon.AtoonDetailTags(tags, expanded, click) },
+        ratingContent = { work, detailed -> eu.kanade.tachiyomi.ui.komora.atoon.AtoonRatingControl(work, detailed) },
         onTagSearch = { navigator.push(AtoonMainScreen("tag", it)) },
         onAuthorClick = { navigator.push(AtoonMainScreen("artist", it)) },
         onCoverLongClick = if (comic != null) ({ showPreview = true }) else null,

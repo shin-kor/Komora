@@ -784,28 +784,7 @@ class LibraryScreenModel(
             getLibraryItemPreferencesFlow(),
             downloadCache.changes,
         ) { libraryManga, preferences, _ ->
-            val vendors = preferences.vendors
-            val allVendors = setOf("atoon", "dctoon", "other")
-            val dcIds = if (sourceFilter == null && vendors != allVendors && ("dctoon" in vendors || "other" in vendors)) {
-                eu.kanade.tachiyomi.ui.komora.KomoraCatalogueCache.update(this@LibraryScreenModel.preferences.context, libraryManga)
-                eu.kanade.tachiyomi.ui.komora.KomoraCatalogueCache.works.value.map { it.id }.toSet()
-            } else {
-                emptySet()
-            }
-            libraryManga.filter { row ->
-                if (sourceFilter != null) {
-                    row.manga.source == sourceFilter
-                } else if (vendors == allVendors) {
-                    true
-                } else {
-                    val vendor = when {
-                        row.manga.source == eu.kanade.tachiyomi.ui.komora.atoon.AtoonSource.ID -> "atoon"
-                        row.id in dcIds -> "dctoon"
-                        else -> "other"
-                    }
-                    vendor in vendors
-                }
-            }.map { manga ->
+            eu.kanade.tachiyomi.ui.komora.VendorRegistry.filterLibrary(this@LibraryScreenModel.preferences.context, libraryManga, sourceFilter, preferences.vendors).map { manga ->
                 // Display mode based on user preference: take it from global library setting or category
                 // KMK -->
                 val source = sourceManager.getOrStub(manga.manga.source)

@@ -26,10 +26,6 @@ import eu.kanade.tachiyomi.ui.browse.source.browse.BrowseSourceScreen
 import eu.kanade.tachiyomi.ui.browse.source.browse.BrowseSourceScreenModel.Listing
 import eu.kanade.tachiyomi.ui.browse.source.feed.SourceFeedScreen
 import eu.kanade.tachiyomi.ui.browse.source.globalsearch.GlobalSearchScreen
-import eu.kanade.tachiyomi.ui.komora.DCtoonWorksScreen
-import eu.kanade.tachiyomi.ui.komora.DCtoonSource
-import eu.kanade.tachiyomi.ui.komora.atoon.AtoonSource
-import eu.kanade.tachiyomi.ui.komora.atoon.AtoonHomeScreen
 import exh.ui.smartsearch.SmartSearchScreen
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.flow.collectLatest
@@ -89,9 +85,7 @@ fun Screen.sourcesTab(
                 contentPadding = contentPadding,
                 onClickItem = { source, listing ->
                     // SY -->
-                    val screen = when {
-                        source.id == DCtoonSource.ID -> DCtoonWorksScreen()
-                        source.id == AtoonSource.ID -> AtoonHomeScreen()
+                    val screen = eu.kanade.tachiyomi.ui.komora.VendorRegistry.resolve(source.id).home?.invoke() ?: when {
                         // Search selected source for entries to merge or for the recommending entry
                         smartSearchConfig != null -> SmartSearchScreen(source.id, smartSearchConfig)
                         listing == Listing.Popular && screenModel.useNewSourceNavigation -> SourceFeedScreen(source.id)

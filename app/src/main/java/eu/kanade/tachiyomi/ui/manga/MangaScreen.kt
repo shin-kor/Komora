@@ -61,7 +61,9 @@ import eu.kanade.tachiyomi.ui.komora.KomoraDelete
 import eu.kanade.tachiyomi.ui.komora.KomoraDeleteDialog
 import eu.kanade.tachiyomi.ui.komora.KomoraErrorDialog
 import eu.kanade.tachiyomi.ui.komora.KomoraManageScreen
-import eu.kanade.tachiyomi.ui.komora.atoon.AtoonSource
+import eu.kanade.tachiyomi.ui.komora.VendorRegistry
+import eu.kanade.tachiyomi.ui.komora.LocalVendorDetail
+import androidx.compose.runtime.CompositionLocalProvider
 import eu.kanade.presentation.manga.components.ClearMangaDialog
 import eu.kanade.presentation.manga.components.DeleteChaptersDialog
 import eu.kanade.presentation.manga.components.MangaCoverDialog
@@ -218,7 +220,7 @@ class MangaScreen(
 
         val seedColor = successState.seedColor
         TachiyomiTheme(
-            seedColor = seedColor.takeIf { screenModel.themeCoverBased && successState.manga.source != AtoonSource.ID },
+            seedColor = seedColor.takeIf { screenModel.themeCoverBased && VendorRegistry.resolve(successState.manga.source).coverTheme },
         ) {
             content()
         }
@@ -299,6 +301,7 @@ class MangaScreen(
         val vendor = eu.kanade.tachiyomi.ui.komora.rememberVendorDetail(
             context, successState.manga, komoraOrigins, navigator,
         )
+        CompositionLocalProvider(LocalVendorDetail provides vendor) {
         MangaScreen(
             state = successState,
             snackbarHostState = screenModel.snackbarHostState,
@@ -514,6 +517,7 @@ class MangaScreen(
             hazeState = hazeState,
             // KMK <--
         )
+        }
 
         var showScanlatorsDialog by remember { mutableStateOf(false) }
 

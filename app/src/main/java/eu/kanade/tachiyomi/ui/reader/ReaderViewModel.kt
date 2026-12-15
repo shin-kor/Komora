@@ -673,7 +673,7 @@ class ReaderViewModel @JvmOverloads constructor(
      * read, update tracking services, enqueue downloaded chapter deletion, and updating the active chapter if this
      * [page]'s chapter is different from the currently active.
      */
-    private var atoonReadJob: kotlinx.coroutines.Job? = null
+    private val vendorReader = eu.kanade.tachiyomi.ui.komora.VendorReaderSession()
 
     fun onPageSelected(page: ReaderPage, currentPageText: String /* SY --> */, hasExtraPage: Boolean /* SY <-- */) {
         // InsertPage doesn't change page progress
@@ -687,19 +687,7 @@ class ReaderViewModel @JvmOverloads constructor(
 
         val selectedChapter = page.chapter
         val pages = selectedChapter.pages ?: return
-        val work = manga
-        if (work?.source == eu.kanade.tachiyomi.ui.komora.atoon.AtoonSource.ID && work.favorite && !incognitoMode && savedState.get<Boolean>("atoon_counted") != true) {
-            atoonReadJob?.cancel()
-            atoonReadJob = viewModelScope.launch {
-                page.statusFlow.first { it == Page.State.Ready }
-                if (savedState.get<Boolean>("atoon_counted") != true) {
-                    savedState["atoon_counted"] = true
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
-                        eu.kanade.tachiyomi.ui.komora.atoon.AtoonUserData.read(Injekt.get<Application>(), work.url)
-                    }
-                }
-            }
-        }
+        vendorReader.onPage(manga, page, incognitoMode, savedState, viewModelScope)
 
         // Save last page read and mark as read if needed
         viewModelScope.launchNonCancellable {
