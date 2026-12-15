@@ -106,7 +106,7 @@ internal class AtoonWorkScreen(private val mangaId: Long) : Screen() {
                     items(current.chapters, key = { it.chapter.id }) { entry ->
                         val chapter = entry.chapter
                         val comic = entry.original
-                        val open = { context.startActivity(ReaderActivity.newIntent(context, chapter.mangaId, chapter.id)) }
+                        val open = { context.startActivity(ReaderActivity.newIntent(context, current.manga.id, chapter.id)) }
                         if (comic == null) {
                             TextButton(onClick = open) { Text(chapter.name) }
                         } else {

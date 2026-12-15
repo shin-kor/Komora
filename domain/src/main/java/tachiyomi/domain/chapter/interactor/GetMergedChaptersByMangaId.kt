@@ -64,6 +64,13 @@ class GetMergedChaptersByMangaId(
         chapterList: List<Chapter>,
         dedupe: Boolean,
     ): List<Chapter> {
+        val collection = mangaReferences.firstOrNull { it.mangaSourceId == MERGED_SOURCE_ID }?.mergeUrl
+            ?.startsWith(tachiyomi.domain.manga.model.LogicalCollection.URL_PREFIX) == true
+        if (collection) {
+            val priority = mangaReferences.associate { it.mangaId to it.chapterPriority }
+            return chapterList.sortedWith(compareBy<Chapter> { priority[it.mangaId] ?: Int.MAX_VALUE }.thenByDescending { it.sourceOrder })
+                .mapIndexed { index, chapter -> chapter.copy(sourceOrder = index.toLong()) }
+        }
         return if (dedupe) dedupeChapterList(mangaReferences, chapterList) else chapterList
     }
 

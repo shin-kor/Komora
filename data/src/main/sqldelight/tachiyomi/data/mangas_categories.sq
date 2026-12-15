@@ -25,3 +25,7 @@ VALUES (:mangaId, :categoryId);
 deleteMangaCategoryByMangaId:
 DELETE FROM mangas_categories
 WHERE manga_id = :mangaId;
+
+copyCollectionCategories:
+INSERT INTO mangas_categories(manga_id,category_id)
+SELECT :targetId, category_id FROM mangas_categories WHERE manga_id = :sourceId;

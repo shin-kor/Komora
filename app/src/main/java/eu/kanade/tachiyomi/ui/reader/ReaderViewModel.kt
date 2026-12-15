@@ -328,7 +328,7 @@ class ReaderViewModel @JvmOverloads constructor(
         chaptersForReader
             .sortedWith(getChapterSort(manga, sortDescending = false))
             .run {
-                if (readerPreferences.skipDupe().get()) {
+                if (readerPreferences.skipDupe().get() && !tachiyomi.domain.manga.model.LogicalCollection.isCollection(manga)) {
                     removeDuplicates(selectedChapter)
                 } else {
                     this
@@ -733,7 +733,7 @@ class ReaderViewModel @JvmOverloads constructor(
             if (!isNextChapterDownloaded) return@launchIO
 
             val chaptersToDownload = getNextChapters.await(manga.id, nextChapter.id!!).run {
-                if (readerPreferences.skipDupe().get()) {
+                if (readerPreferences.skipDupe().get() && !tachiyomi.domain.manga.model.LogicalCollection.isCollection(manga)) {
                     removeDuplicates(nextChapter.toDomainChapter()!!)
                 } else {
                     this
@@ -879,7 +879,7 @@ class ReaderViewModel @JvmOverloads constructor(
 
         val markDuplicateAsRead = libraryPreferences.markDuplicateReadChapterAsRead().get()
             .contains(LibraryPreferences.MARK_DUPLICATE_CHAPTER_READ_EXISTING)
-        if (!markDuplicateAsRead) return
+        if (!markDuplicateAsRead || manga?.let(tachiyomi.domain.manga.model.LogicalCollection::isCollection) == true) return
 
         val duplicateUnreadChapters = unfilteredChapterList
             .mapNotNull { chapter ->

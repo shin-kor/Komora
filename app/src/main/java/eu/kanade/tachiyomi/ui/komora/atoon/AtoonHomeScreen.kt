@@ -66,10 +66,10 @@ internal class AtoonHomeScreen : Screen() {
                     mergeBusy = true
                     scope.launch {
                         try {
-                            AtoonUserData.merge(context, ids, target)
+                            val groupId = AtoonUserData.merge(context, ids, target)
                             model.clearSelection()
                             mergeSelection = emptyList()
-                            navigator.push(AtoonWorkScreen(target))
+                            navigator.push(AtoonWorkScreen(groupId))
                         } catch (e: kotlinx.coroutines.CancellationException) {
                             throw e
                         } catch (e: Exception) {
@@ -146,7 +146,7 @@ internal class AtoonHomeScreen : Screen() {
                                 onContinueReadingClicked = { item: LibraryManga ->
                                     scope.launch {
                                         val chapter = model.getNextUnreadChapter(item.manga)
-                                        if (chapter != null) context.startActivity(ReaderActivity.newIntent(context, chapter.mangaId, chapter.id))
+                                        if (chapter != null) context.startActivity(ReaderActivity.newIntent(context, item.manga.id, chapter.id))
                                     }
                                     Unit
                                 }.takeIf { state.showMangaContinueButton },

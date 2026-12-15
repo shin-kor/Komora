@@ -68,6 +68,7 @@ import eu.kanade.tachiyomi.ui.webview.WebViewScreen
 import eu.kanade.tachiyomi.ui.manga.MangaScreen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.map
 import androidx.compose.foundation.clickable
 import java.io.File
 import tachiyomi.presentation.core.components.material.Scaffold
@@ -100,7 +101,7 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
         val repo = remember { AtoonRepository.get(context) }
         val scope = rememberCoroutineScope()
         val mangas = remember { Injekt.get<MangaRepository>() }
-        val favorites by remember { mangas.getFavoritesBySourceId(AtoonSource.ID) }.collectAsState(initial = emptyList())
+        val favorites by remember { mangas.getLibraryMangaAsFlow().map { rows -> rows.map { it.manga }.distinctBy { it.id }.filter(AtoonLibraryRepository::isWork) } }.collectAsState(initial = emptyList())
         val membership by produceState(emptyMap<String, tachiyomi.domain.manga.model.Manga>(), favorites) {
             value = AtoonLibraryRepository.memberships(favorites)
         }
@@ -154,7 +155,7 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
                         AtoonUserData.seedWork(context, manga)
                     } else {
                         val manga = AtoonLibraryRepository.owner(comic.toonId) ?: return@launch
-                        val members = Injekt.get<tachiyomi.domain.chapter.repository.ChapterRepository>().getChapterByMangaId(manga.id)
+                        val members = AtoonLibraryRepository.chapters(manga)
                         if (members.size != 1 || manga.url != comic.toonId) {
                             navigator.push(AtoonWorkScreen(manga.id))
                             return@launch

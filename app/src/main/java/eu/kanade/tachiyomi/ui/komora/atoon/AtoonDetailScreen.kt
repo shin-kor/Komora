@@ -82,7 +82,7 @@ internal suspend fun ensureAtoonChapter(comic: AtoonComic): Pair<Manga, Chapter>
     val chapters = Injekt.get<ChapterRepository>()
     val owner = AtoonLibraryRepository.owner(comic.toonId)
     if (owner != null) {
-        val existing = checkNotNull(chapters.getChapterByUrlAndMangaId(comic.toonId, owner.id))
+        val existing = AtoonLibraryRepository.chapters(owner).single { it.url == comic.toonId }
         return@withLock owner to existing
     }
     val manga = mangas.getMangaByUrlAndSourceId(comic.toonId, AtoonSource.ID)

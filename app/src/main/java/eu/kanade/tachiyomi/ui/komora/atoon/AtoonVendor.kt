@@ -19,6 +19,7 @@ internal object AtoonVendor : VendorAdapter {
     override val label = "Atoon"
     override val libraryFilterOrder = 0
     override val directLibraryIdentity = true
+    override fun matchesWork(manga: Manga) = AtoonLibraryRepository.isWork(manga)
     override val home: () -> Screen = { AtoonHomeScreen() }
     override fun libraryWork(manga: Manga): Screen? = if (manga.favorite) AtoonWorkScreen(manga.id) else null
     override val coverTheme = false

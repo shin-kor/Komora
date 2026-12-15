@@ -1,0 +1,2 @@
+# Logical collection transition
+G1: new logical collections, native merged mappings, shared reader and current UI, derived group read totals. Existing physical merges unchanged; no new physical moves. G2: validated legacy conversion, split/unmerge, group-to-group merge and metadata/order editing. G3: regression and cleanup. One build per stage when possible. Originals retain IDs, chapters, downloads and user stats; favorites are hidden through the existing merged-entry pattern.

@@ -30,6 +30,7 @@ internal interface VendorAdapter {
     val label: String get() = key
     val libraryFilterOrder: Int get() = Int.MAX_VALUE
     val directLibraryIdentity: Boolean get() = false
+    fun matchesWork(manga: Manga): Boolean = source?.id == manga.source
     suspend fun libraryIds(context: Context, library: List<LibraryManga>): Set<Long> = emptySet()
     val home: (() -> Screen)? get() = null
     fun libraryWork(manga: Manga): Screen? = null
@@ -55,19 +56,20 @@ internal object VendorRegistry {
     val filterOptions = (adapters + DefaultVendor).sortedBy { it.libraryFilterOrder }.map { it.key to it.label }
     fun isCustomSource(sourceId: Long): Boolean = adapters.any { it.source?.id == sourceId }
     fun resolve(sourceId: Long): VendorAdapter = adapters.firstOrNull { it.source?.id == sourceId } ?: DefaultVendor
+    fun resolveWork(manga: Manga): VendorAdapter = adapters.firstOrNull { it.matchesWork(manga) } ?: DefaultVendor
     fun initialize(application: Application) { adapters.forEach { it.initialize(application) } }
     suspend fun libraryScreen(mangaId: Long): Screen {
         val manga = Injekt.get<tachiyomi.domain.manga.repository.MangaRepository>().getMangaById(mangaId)
-        return resolve(manga.source).libraryWork(manga) ?: eu.kanade.tachiyomi.ui.manga.MangaScreen(mangaId)
+        return resolveWork(manga).libraryWork(manga) ?: eu.kanade.tachiyomi.ui.manga.MangaScreen(mangaId)
     }
     suspend fun filterLibrary(context: Context, library: List<LibraryManga>, sourceFilter: Long?, selected: Set<String>): List<LibraryManga> {
-        if (sourceFilter != null) return library.filter { it.manga.source == sourceFilter }
+        if (sourceFilter != null) return library.filter { row -> row.manga.source == sourceFilter || resolveWork(row.manga).source?.id == sourceFilter }
         if (selected == allKeys) return library
         val indirect = adapters.filterNot { it.directLibraryIdentity }
         val indirectIds = indirect.filter { it.key in selected || DefaultVendor.key in selected }
             .associateWith { it.libraryIds(context, library) }
         return library.filter { row ->
-            val direct = resolve(row.manga.source).takeIf { it.directLibraryIdentity }
+            val direct = resolveWork(row.manga).takeIf { it.directLibraryIdentity }
             val key = direct?.key ?: indirectIds.entries.firstOrNull { row.id in it.value }?.key ?: DefaultVendor.key
             key in selected
         }
@@ -80,7 +82,7 @@ internal class VendorReaderSession {
     private var job: Job? = null
     fun onPage(manga: Manga?, page: ReaderPage, incognito: Boolean, savedState: SavedStateHandle, scope: CoroutineScope) {
         if (manga == null || !manga.favorite || incognito) return
-        val adapter = VendorRegistry.resolve(manga.source)
+        val adapter = VendorRegistry.resolveWork(manga)
         if (!adapter.recordsReads) return
         val chapter = page.chapter.chapter
         val key = "${adapter.readerCountKey}_${chapter.id}"

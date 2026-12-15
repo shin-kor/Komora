@@ -1,17 +1,13 @@
 package eu.kanade.tachiyomi.ui.komora.atoon
 
 import android.content.Context
-import eu.kanade.tachiyomi.data.download.DownloadManager
-import eu.kanade.tachiyomi.data.download.DownloadProvider
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
 import org.json.JSONObject
 import tachiyomi.data.DatabaseHandler
 import tachiyomi.domain.chapter.repository.ChapterRepository
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.repository.MangaRepository
-import tachiyomi.domain.storage.service.StorageManager
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 
@@ -38,57 +34,49 @@ internal object AtoonMergeService {
         }
     }
 
-    suspend fun merge(context: Context, db: AtoonDatabase, ids: Set<Long>, targetId: Long) = withContext(NonCancellable) {
+    suspend fun merge(context: Context, db: AtoonDatabase, ids: Set<Long>, targetId: Long): Long = withContext(NonCancellable) {
         recover(db)
         require(ids.size >= 2 && targetId in ids) { "병합할 작품을 두 개 이상 선택하세요." }
         val mangas = Injekt.get<MangaRepository>()
         val chapters = Injekt.get<ChapterRepository>()
-        val works = ids.map { mangas.getMangaById(it) }
-        require(works.all { it.favorite && it.source == AtoonSource.ID }) { "Atoon 서재 작품만 병합할 수 있습니다." }
-        val target = works.single { it.id == targetId }
-        val ordered = listOf(target) + works.filterNot { it.id == targetId }
-        val groups = ordered.associateWith { chapters.getChapterByMangaId(it.id).sortedBy { chapter -> chapter.sourceOrder } }
-        require(groups.values.all { it.isNotEmpty() }) { "회차가 없는 작품은 병합할 수 없습니다." }
-        val all = groups.values.flatten()
-        require(all.map { it.url }.distinct().size == all.size) { "동일 원본 회차가 중복되어 있습니다." }
-        for (chapter in all) {
-            val owner = AtoonLibraryRepository.owner(chapter.url)
-            require(owner?.id == chapter.mangaId) { "회차 소속이 중복되었거나 변경되었습니다." }
+        val selected = ids.map { mangas.getMangaById(it) }
+        require(selected.all { it.favorite && it.source == AtoonSource.ID }) { "이번 단계에서는 개별 원본 작품만 병합할 수 있습니다." }
+        val target = selected.single { it.id == targetId }
+        val ordered = listOf(target) + selected.filterNot { it.id == targetId }.sortedBy { it.id }
+        val rows = ordered.map { work ->
+            val members = chapters.getChapterByMangaId(work.id)
+            require(members.size == 1 && members.single().url == work.url) { "기존 물리적 병합 작품은 아직 전환할 수 없습니다." }
+            val chapter = members.single()
+            require(AtoonLibraryRepository.owner(chapter.url)?.id == work.id) { "회차 소속이 변경되었습니다." }
+            work to chapter
         }
-        // File migration is deliberately not enabled until storage-provider recovery is implemented.
-        val root = Injekt.get<StorageManager>().getDownloadsDirectory()
-        require(root != null && root.isDirectory) { "다운로드 저장소를 확인할 수 없습니다." }
-        val provider = Injekt.get<DownloadProvider>()
-        val downloader = Injekt.get<DownloadManager>()
-        require(all.none { downloader.getQueuedDownloadOrNull(it.id) != null }) { "다운로드 대기열에 있는 작품은 병합할 수 없습니다." }
-        require(works.none { provider.findMangaDir(it.ogTitle, AtoonSource) != null }) {
-            "다운로드 폴더가 있는 작품은 아직 병합할 수 없습니다. 기존 파일은 변경하지 않았습니다."
-        }
-        db.seedMangaUsers(works.map { it.id to it.url })
-        val users = db.mangaUserData()
-        val reads = works.fold(0L) { sum, work -> Math.addExact(sum, users[work.id]?.reads ?: 0L) }
-        val removed = ordered.drop(1).map { it.id }
-        val payload = JSONObject().put("target", targetId).put("sources", JSONArray(removed))
-            .put("chapters", JSONArray(all.map { it.id })).put("reads", reads).toString()
-        db.prepareMerge(payload)
-        try {
-            Injekt.get<DatabaseHandler>().await(inTransaction = true) {
-                // Revalidate the common rows inside the transaction.
-                for (work in ordered) {
-                    val current = mangasQueries.getMangaById(work.id).executeAsOne()
-                    check(current.favorite && current.source == AtoonSource.ID)
-                }
-                for ((index, chapter) in all.withIndex()) {
-                    val current = chaptersQueries.getChapterById(chapter.id).executeAsOne()
-                    check(current.manga_id == chapter.mangaId && current.url == chapter.url)
-                    chaptersQueries.moveExistingChapter(targetId, index.toLong(), (index + 1).toDouble(), chapter.id)
-                }
-                removed.forEach { mangasQueries.setMergedWorkFavorite(false, it) }
+        require(rows.map { it.second.url }.distinct().size == rows.size) { "동일 원본 회차가 중복되어 있습니다." }
+        val url = AtoonLibraryRepository.GROUP_PREFIX + java.util.UUID.randomUUID().toString()
+        val flags = (target.chapterFlags and Manga.CHAPTER_SORTING_MASK.inv()) or Manga.CHAPTER_SORTING_CUSTOM
+        Injekt.get<DatabaseHandler>().await(inTransaction = true) {
+            for ((work, chapter) in rows) {
+                val current = mangasQueries.getMangaById(work.id).executeAsOne()
+                check(current.favorite && current.source == AtoonSource.ID)
+                val currentChapter = chaptersQueries.getChapterById(chapter.id).executeAsOne()
+                check(currentChapter.manga_id == work.id && currentChapter.url == chapter.url)
             }
-            db.finishMerge(targetId, removed, reads)
-        } catch (e: Exception) {
-            recover(db)
-            throw e
+            mangasQueries.insertLogicalCollection(exh.source.MERGED_SOURCE_ID, url, flags, System.currentTimeMillis(), targetId)
+            val group = mangasQueries.selectLastInsertedRowId().executeAsOne()
+            mangas_categoriesQueries.copyCollectionCategories(group, targetId)
+            rows.forEachIndexed { index, (work, _) ->
+                mergedQueries.insert(
+                    infoManga = index == 0, getChapterUpdates = false, chapterSortMode = 0,
+                    chapterPriority = index.toLong(), downloadChapters = false,
+                    mergeId = group, mergeUrl = url, mangaId = work.id, mangaUrl = work.url, mangaSource = work.source,
+                )
+                mangasQueries.setMergedWorkFavorite(false, work.id)
+            }
+            mergedQueries.insert(
+                infoManga = false, getChapterUpdates = false, chapterSortMode = 0, chapterPriority = -1,
+                downloadChapters = false, mergeId = group, mergeUrl = url, mangaId = group,
+                mangaUrl = url, mangaSource = exh.source.MERGED_SOURCE_ID,
+            )
+            group
         }
     }
 }
