@@ -78,7 +78,10 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
 
     @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
     @Composable
-    override fun Content() {
+    override fun Content() = LatestContent()
+
+    @Composable
+    fun LatestContent() {
         val runtime = remember { runtimeState ?: RuntimeState().also { runtimeState = it } }
         val context = LocalContext.current
         val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -207,7 +210,7 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
             AtoonPreviewDialog(repo, comic, runtime.coverGeneration) { previewComic = null }
         }
         Scaffold(topBar = {
-            AppBar(title = when (searchKind) { "artist" -> "작가: $searchValue"; "tag" -> "태그: $searchValue"; else -> "Atoon" }, navigateUp = { navigator.pop() }, actions = {
+            AppBar(title = when (searchKind) { "artist" -> "작가: $searchValue"; "tag" -> "태그: $searchValue"; else -> "최신목록" }, navigateUp = { navigator.pop() }, actions = {
                 IconButton(enabled = !busy, onClick = { fetch(true) }) { Icon(Icons.Outlined.Refresh, "새로고침") }
                 TextButton(onClick = {
                     val url = AtoonSearch.url(AtoonSettings.baseUrl(context), searchKind, searchValue).toString()
@@ -224,7 +227,7 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
                             Row(
                                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                                verticalAlignment = Alignment.Top,
                             ) {
                                 val cover by produceState<File?>(null, comic.toonId, comic.coverUrl, runtime.coverGeneration) {
                                     value = null
@@ -244,7 +247,7 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
                                 AsyncImage(
                                     model = cover,
                                     contentDescription = "표지",
-                                    modifier = Modifier.width(88.dp).height(132.dp).clip(RoundedCornerShape(4.dp))
+                                    modifier = Modifier.width(110.dp).height(165.dp).clip(RoundedCornerShape(4.dp))
                                         .combinedClickable(
                                             onClick = { openComic(comic) },
                                             onLongClick = { previewComic = comic },
@@ -264,17 +267,10 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
                                         Text(author, modifier = Modifier.clickable { navigator.push(AtoonMainScreen("artist", author)) }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                     Text(listOf(comic.language, comic.category, comic.date).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
-                                    androidx.compose.foundation.layout.FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        comic.tags.forEach { tag ->
-                                            Text(tag, modifier = Modifier.clickable { navigator.push(AtoonMainScreen("tag", tag)) }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                    }
+                                    AtoonTagChips(comic.tags) { tag -> navigator.push(AtoonMainScreen("tag", tag)) }
                                 }
                             }
-                            HorizontalDivider(modifier = Modifier.padding(start = 116.dp))
+                            HorizontalDivider(modifier = Modifier.padding(start = 138.dp))
                         }
                         if (!busy && runtime.rows.isEmpty()) item { Text("표시할 작품이 없습니다.", modifier = Modifier.padding(16.dp)) }
                         if (busy) item { Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }

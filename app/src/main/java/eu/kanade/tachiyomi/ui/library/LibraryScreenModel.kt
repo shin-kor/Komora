@@ -130,6 +130,7 @@ import kotlin.random.Random
 import tachiyomi.domain.source.model.Source as DomainSource
 
 class LibraryScreenModel(
+    private val sourceFilter: Long? = null,
     private val getLibraryManga: GetLibraryManga = Injekt.get(),
     private val getCategories: GetCategories = Injekt.get(),
     private val getTracksPerManga: GetTracksPerManga = Injekt.get(),
@@ -173,7 +174,7 @@ class LibraryScreenModel(
 
     init {
         mutableState.update { state ->
-            state.copy(activeCategoryIndex = libraryPreferences.lastUsedCategory().get())
+            state.copy(activeCategoryIndex = if (sourceFilter == null) libraryPreferences.lastUsedCategory().get() else 0)
         }
         screenModelScope.launchIO {
             combine(
@@ -781,7 +782,7 @@ class LibraryScreenModel(
             getLibraryItemPreferencesFlow(),
             downloadCache.changes,
         ) { libraryManga, preferences, _ ->
-            libraryManga.map { manga ->
+            libraryManga.filter { sourceFilter == null || it.manga.source == sourceFilter }.map { manga ->
                 // Display mode based on user preference: take it from global library setting or category
                 // KMK -->
                 val source = sourceManager.getOrStub(manga.manga.source)
@@ -1459,7 +1460,7 @@ class LibraryScreenModel(
         }
             .coercedActiveCategoryIndex
 
-        libraryPreferences.lastUsedCategory().set(newIndex)
+        if (sourceFilter == null) libraryPreferences.lastUsedCategory().set(newIndex)
     }
 
     fun openChangeCategoryDialog() {

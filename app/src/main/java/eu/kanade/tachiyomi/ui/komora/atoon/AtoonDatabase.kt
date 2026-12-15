@@ -6,7 +6,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import org.json.JSONArray
 
-internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komora-atoon.db", null, 3) {
+internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komora-atoon.db", null, 4) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE comic (id TEXT PRIMARY KEY, url TEXT NOT NULL, title TEXT NOT NULL, cover TEXT, authors TEXT NOT NULL, tags TEXT NOT NULL, language TEXT NOT NULL, category TEXT NOT NULL, date TEXT NOT NULL, seen INTEGER NOT NULL DEFAULT 0)")
         db.execSQL("CREATE TABLE image (toon_id TEXT NOT NULL, idx INTEGER NOT NULL, url TEXT NOT NULL, PRIMARY KEY(toon_id, idx))")
@@ -15,10 +15,35 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
         db.execSQL("CREATE TABLE cache (key TEXT PRIMARY KEY, toon_id TEXT NOT NULL, kind TEXT NOT NULL, bytes INTEGER NOT NULL, accessed INTEGER NOT NULL)")
         db.execSQL("CREATE INDEX cache_access ON cache(accessed)")
         createDetailTable(db)
+        createTagTable(db)
     }
 
     private fun createDetailTable(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE IF NOT EXISTS work_detail (toon_id TEXT PRIMARY KEY, payload TEXT NOT NULL, updated INTEGER NOT NULL)")
+    }
+
+    private fun createTagTable(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS tag (namespace TEXT NOT NULL, name TEXT NOT NULL COLLATE NOCASE, display_name TEXT NOT NULL, search_value TEXT NOT NULL, last_seen INTEGER NOT NULL, PRIMARY KEY(namespace,name))")
+        db.execSQL("CREATE INDEX IF NOT EXISTS tag_name ON tag(name COLLATE NOCASE)")
+    }
+
+    private fun putTags(db: SQLiteDatabase, tags: List<String>) {
+        val now = System.currentTimeMillis()
+        for (value in tags.distinct()) {
+            val display = value.trim()
+            val namespace = when {
+                display.endsWith("♂") -> "male"
+                display.endsWith("♀") -> "female"
+                else -> "tag"
+            }
+            val name = display.removeSuffix("♂").removeSuffix("♀").trim().lowercase(java.util.Locale.ROOT)
+            if (name.isBlank()) continue
+            db.insertWithOnConflict("tag", null, ContentValues().apply {
+                put("namespace", namespace); put("name", name); put("display_name", display)
+                put("search_value", if (namespace == "tag") name else "$namespace:$name")
+                put("last_seen", now)
+            }, SQLiteDatabase.CONFLICT_REPLACE)
+        }
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -26,6 +51,21 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
         if (oldVersion < 3) {
             db.execSQL("ALTER TABLE comic ADD COLUMN seen INTEGER NOT NULL DEFAULT 0")
             db.execSQL("UPDATE comic SET seen=?", arrayOf(System.currentTimeMillis()))
+        }
+        if (oldVersion < 4) {
+            createTagTable(db)
+            db.rawQuery("SELECT tags FROM comic", null).use { c ->
+                while (c.moveToNext()) {
+                    val a = runCatching { JSONArray(c.getString(0)) }.getOrNull() ?: continue
+                    putTags(db, (0 until a.length()).map { a.optString(it) })
+                }
+            }
+            db.rawQuery("SELECT payload FROM work_detail", null).use { c ->
+                while (c.moveToNext()) {
+                    val a = runCatching { org.json.JSONObject(c.getString(0)).getJSONArray("tags") }.getOrNull() ?: continue
+                    putTags(db, (0 until a.length()).map { a.optString(it) })
+                }
+            }
         }
     }
 
@@ -53,6 +93,7 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
 
     fun putWorkDetail(detail: AtoonWorkDetail) {
         val c = detail.comic
+        putTags(writableDatabase, c.tags)
         val payload = org.json.JSONObject().apply {
             put("title", c.title); put("cover", c.coverUrl.orEmpty())
             put("authors", JSONArray(c.authors)); put("tags", JSONArray(c.tags))
@@ -75,6 +116,7 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
         try {
             comics.forEach { c ->
                 require(c.toonId.isNotBlank() && c.title.isNotBlank())
+                putTags(db, c.tags)
                 db.insertWithOnConflict("comic", null, ContentValues().apply {
                     put("id", c.toonId); put("url", c.detailUrl); put("title", c.title); put("cover", c.coverUrl)
                     put("authors", JSONArray(c.authors).toString()); put("tags", JSONArray(c.tags).toString())
