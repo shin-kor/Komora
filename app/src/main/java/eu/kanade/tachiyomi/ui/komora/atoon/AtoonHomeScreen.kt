@@ -68,7 +68,7 @@ internal class AtoonHomeScreen : Screen() {
                 }
             }
         }
-        val users by AtoonUserData.works.collectAsState()
+        val users by AtoonUserData.mangaWorks.collectAsState()
         var sort by rememberSaveable { mutableStateOf(0) }
         androidx.compose.runtime.LaunchedEffect(Unit) { AtoonUserData.load(context) }
         val holder = rememberSaveableStateHolder()
@@ -114,7 +114,7 @@ internal class AtoonHomeScreen : Screen() {
                                 hasActiveFilters = state.hasActiveFilters,
                                 showPageTabs = state.showCategoryTabs,
                                 onChangeCurrentPage = model::updateActiveCategoryIndex,
-                                onClickManga = { navigator.push(MangaScreen(it)) },
+                                onClickManga = { navigator.push(AtoonWorkScreen(it)) },
                                 onContinueReadingClicked = { item: LibraryManga ->
                                     scope.launch {
                                         val chapter = model.getNextUnreadChapter(item.manga)
@@ -132,8 +132,8 @@ internal class AtoonHomeScreen : Screen() {
                                 getItemsForCategory = { category ->
                                     val items = state.getItemsForCategory(category)
                                     when (sort) {
-                                        1 -> items.sortedByDescending { users[it.libraryManga.manga.url]?.rating ?: 0 }
-                                        2 -> items.sortedByDescending { users[it.libraryManga.manga.url]?.reads ?: 0L }
+                                        1 -> items.sortedByDescending { users[it.libraryManga.manga.id]?.rating ?: 0 }
+                                        2 -> items.sortedByDescending { users[it.libraryManga.manga.id]?.reads ?: 0L }
                                         else -> items
                                     }
                                 },

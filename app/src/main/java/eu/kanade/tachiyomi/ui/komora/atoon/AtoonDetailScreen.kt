@@ -17,6 +17,7 @@ import eu.kanade.domain.manga.interactor.UpdateManga
 import tachiyomi.domain.category.interactor.GetCategories
 import tachiyomi.domain.category.interactor.SetMangaCategories
 import tachiyomi.domain.library.service.LibraryPreferences
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
@@ -73,9 +74,17 @@ import uy.kohesive.injekt.api.get
 import java.io.File
 import tachiyomi.presentation.core.components.material.Scaffold
 
+private val chapterCreationLock = kotlinx.coroutines.sync.Mutex()
+
 internal suspend fun ensureAtoonChapter(comic: AtoonComic): Pair<Manga, Chapter> = withContext(Dispatchers.IO) {
+    chapterCreationLock.withLock {
     val mangas = Injekt.get<MangaRepository>()
     val chapters = Injekt.get<ChapterRepository>()
+    val owner = AtoonLibraryRepository.owner(comic.toonId)
+    if (owner != null) {
+        val existing = checkNotNull(chapters.getChapterByUrlAndMangaId(comic.toonId, owner.id))
+        return@withLock owner to existing
+    }
     val manga = mangas.getMangaByUrlAndSourceId(comic.toonId, AtoonSource.ID)
         ?: mangas.insertNetworkManga(listOf(Manga.create().copy(
             source = AtoonSource.ID,
@@ -89,11 +98,12 @@ internal suspend fun ensureAtoonChapter(comic: AtoonComic): Pair<Manga, Chapter>
         ?: chapters.addAll(listOf(Chapter.create().copy(
             mangaId = manga.id,
             url = comic.toonId,
-            name = "1화",
+            name = comic.title,
             chapterNumber = 1.0,
             dateFetch = System.currentTimeMillis(),
         ))).single()
     manga to chapter
+    }
 }
 
 @Composable

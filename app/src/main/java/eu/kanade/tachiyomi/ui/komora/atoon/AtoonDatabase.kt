@@ -80,6 +80,19 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
         }
     }
 
+    fun setMangaRating(mangaId: Long, toonId: String, rating: Int?) {
+        require(rating == null || rating in 1..5)
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            seedMangaUser(db, mangaId, toonId)
+            db.update("manga_user", ContentValues().apply {
+                if (rating == null) putNull("rating") else put("rating", rating)
+            }, "manga_id=?", arrayOf(mangaId.toString()))
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+
     fun recordRead(mangaId: Long, toonId: String) {
         val db = writableDatabase
         db.beginTransaction()

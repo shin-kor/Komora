@@ -132,7 +132,7 @@ internal class AtoonRepository private constructor(private val context: Context)
     private suspend fun protectedWorks(force: Boolean = false): Set<String> = protectionLock.withLock {
         val now = SystemClock.elapsedRealtime()
         if (force || now - protectionTime >= 30_000L) {
-            protectionSnapshot = Injekt.get<MangaRepository>().getFavorites().filter { it.source == AtoonSource.ID }.map { it.url }.toSet()
+            protectionSnapshot = AtoonLibraryRepository.protectedOriginals(true)
             protectionTime = now
         }
         protectionSnapshot
@@ -161,7 +161,7 @@ internal class AtoonRepository private constructor(private val context: Context)
         maintenanceLock.withLock {
             val now = System.currentTimeMillis()
             if (now - prefs.getLong("last_maintenance", 0L) >= 24 * 60 * 60 * 1000L) {
-                val registered = Injekt.get<MangaRepository>().getMangaBySourceId(AtoonSource.ID).map { it.url }.toSet()
+                val registered = AtoonLibraryRepository.protectedOriginals(false)
                 db.pruneOldComics(registered, now - 90L * 24 * 60 * 60 * 1000)
                 prefs.edit().putLong("last_maintenance", now).apply()
             }

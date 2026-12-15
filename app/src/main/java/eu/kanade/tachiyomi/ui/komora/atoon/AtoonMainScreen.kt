@@ -284,58 +284,20 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
                 Column(Modifier.fillMaxSize()) {
                     LazyColumn(state = state, modifier = Modifier.weight(1f)) {
                         items(runtime.rows, key = { it.toonId }) { comic ->
-                            Row(
-                                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalAlignment = Alignment.Top,
-                            ) {
-                                val cover by produceState<File?>(null, comic.toonId, comic.coverUrl, runtime.coverGeneration) {
-                                    value = null
-                                    val url = comic.coverUrl
-                                    if (url != null) {
-                                        try {
-                                            value = repo.cachedImage(comic, url, "cover", emptySet())
-                                        } catch (e: CancellationException) {
-                                            throw e
-                                        } catch (e: Exception) {
-                                            AtoonDiagnostics.add("Cover failure: ${comic.toonId}; ${e.javaClass.simpleName}: ${e.message}; cause: ${e.cause}")
-                                        }
-                                    } else {
-                                        AtoonDiagnostics.add("Cover URL missing: ${comic.toonId}")
+                            AtoonComicItem(
+                                repo = repo, comic = comic, coverWidth = coverWidth, preferences = preferences,
+                                onOpen = { openComic(comic) }, onPreview = { previewComic = comic },
+                                onArtist = { navigator.push(AtoonMainScreen("artist", it)) },
+                                onTag = { navigator.push(AtoonMainScreen("tag", it)) },
+                                onPreference = { kind, value -> editPreference = kind to value },
+                                generation = runtime.coverGeneration,
+                                trailing = {
+                                    val added = comic.toonId in favoriteIds
+                                    IconButton(enabled = !favoriteBusy, onClick = { if (added) removeComic = comic else changeFavorite(comic, true) }) {
+                                        Icon(if (added) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, contentDescription = if (added) "서재에서 제거" else "서재에 추가", tint = if (added) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
-                                }
-                                AsyncImage(
-                                    model = cover,
-                                    contentDescription = "표지",
-                                    modifier = Modifier.width(coverWidth).height(coverWidth * 1.5f).clip(RoundedCornerShape(4.dp))
-                                        .combinedClickable(
-                                            onClick = { openComic(comic) },
-                                            onLongClick = { previewComic = comic },
-                                        ),
-                                    contentScale = ContentScale.Fit,
-                                    onSuccess = { AtoonDiagnostics.add("Cover displayed: ${comic.toonId}") },
-                                    onError = { state ->
-                                        if (cover != null) {
-                                            val failure = state.result.throwable
-                                            AtoonDiagnostics.add("Cover decode failed: ${comic.toonId}; ${failure.javaClass.simpleName}: ${failure.message}")
-                                        }
-                                    },
-                                )
-                                Column(Modifier.weight(1f).combinedClickable(onClick = { openComic(comic) })) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(comic.title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                        IconButton(enabled = !favoriteBusy, onClick = { if (comic.toonId in favoriteIds) removeComic = comic else changeFavorite(comic, true) }) {
-                                            val added = comic.toonId in favoriteIds
-                                            Icon(if (added) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, contentDescription = if (added) "서재에서 제거" else "서재에 추가", tint = if (added) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                    }
-                                    comic.authors.forEach { author ->
-                                        Text(author, modifier = Modifier.combinedClickable(onClick = { navigator.push(AtoonMainScreen("artist", author)) }, onLongClick = { editPreference = "artist" to author }), style = MaterialTheme.typography.bodyMedium, color = preferences.firstOrNull { it.kind == "artist" && it.name == AtoonUserData.key(author) }?.let { Color(it.color) } ?: MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                    Text(listOf(comic.language, comic.category, comic.date).joinToString(" · "), modifier = Modifier.padding(top = 6.dp, bottom = 6.dp), style = MaterialTheme.typography.bodySmall)
-                                    AtoonTagChips(comic.tags, preferences, onLongClick = { editPreference = "tag" to it }) { tag -> navigator.push(AtoonMainScreen("tag", tag)) }
-                                }
-                            }
+                                },
+                            )
                             HorizontalDivider(modifier = Modifier.padding(start = coverWidth + 28.dp))
                         }
                         if (!busy && runtime.rows.isEmpty()) item { Text("표시할 작품이 없습니다.", modifier = Modifier.padding(16.dp)) }

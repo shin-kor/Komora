@@ -46,11 +46,14 @@ internal object AtoonSource : HttpSource() {
     override suspend fun getSearchManga(page: Int, query: String, filters: FilterList): MangasPage = MangasPage(emptyList(), false)
 
     override suspend fun getMangaUpdate(manga: SManga, chapters: List<SChapter>, fetchDetails: Boolean, fetchChapters: Boolean): SMangaUpdate {
+        val registered = Injekt.get<tachiyomi.domain.manga.repository.MangaRepository>().getMangaByUrlAndSourceId(manga.url, ID)
+        // A favorite work owns its chapter list; network metadata must not replace it.
+        if (registered?.favorite == true && chapters.isNotEmpty()) return SMangaUpdate(manga, chapters)
         val comic = checkNotNull(repository().comic(manga.url)) { "Atoon 작품 정보 없음" }
-        val updated = if (fetchDetails) comic.toManga() else manga
-        val list = if (fetchChapters) listOf(SChapter.create().apply {
+        val updated = if (fetchDetails && registered?.favorite != true) comic.toManga() else manga
+        val list = if (fetchChapters && chapters.isEmpty()) listOf(SChapter.create().apply {
             url = comic.toonId
-            name = "1화"
+            name = comic.title
             chapter_number = 1f
         }) else chapters
         return SMangaUpdate(updated, list)

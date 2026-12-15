@@ -31,6 +31,17 @@ internal object AtoonLibraryRepository {
         chapters.getChapterByUrl(toonId).mapNotNull { favorites[it.mangaId] }.distinctBy { it.id }.singleOrNull()
     }
 
+    suspend fun protectedOriginals(favoritesOnly: Boolean): Set<String> = withContext(Dispatchers.IO) {
+        val mangas = Injekt.get<MangaRepository>().getMangaBySourceId(AtoonSource.ID).filter { !favoritesOnly || it.favorite }
+        val chapters = Injekt.get<ChapterRepository>()
+        buildSet {
+            mangas.forEach { manga ->
+                add(manga.url)
+                addAll(chapters.getChapterByMangaId(manga.id).map { it.url })
+            }
+        }
+    }
+
     suspend fun work(context: Context, mangaId: Long): AtoonLibraryWork? = withContext(Dispatchers.IO) {
         val manga = Injekt.get<MangaRepository>().getMangaById(mangaId)
         if (manga.source != AtoonSource.ID || !manga.favorite) return@withContext null
@@ -40,7 +51,7 @@ internal object AtoonLibraryRepository {
         val users = db.userData()
         AtoonLibraryWork(
             manga,
-            chapters.map { AtoonLibraryChapter(it, originals[it.url], users[it.url] ?: AtoonWorkUser()) },
+            chapters.sortedBy { it.sourceOrder }.map { AtoonLibraryChapter(it, originals[it.url], users[it.url] ?: AtoonWorkUser()) },
             db.mangaUserData()[mangaId] ?: AtoonWorkUser(),
         )
     }

@@ -86,6 +86,21 @@ internal object AtoonUserData {
         works.value = db.userData()
         mangaWorks.value = db.mangaUserData()
     } }
+    suspend fun workRating(context: Context, manga: Manga, value: Int?) = withContext(Dispatchers.IO) { lock.withLock {
+        val current = Injekt.get<MangaRepository>().getMangaById(manga.id)
+        if (current.source != AtoonSource.ID || !current.favorite) return@withLock
+        val db = AtoonRepository.get(context).db
+        db.setMangaRating(current.id, current.url, value)
+        mangaWorks.value = db.mangaUserData()
+    } }
+    suspend fun chapterRating(context: Context, id: String, value: Int?) = withContext(Dispatchers.IO) { lock.withLock {
+        val owner = AtoonLibraryRepository.owner(id) ?: return@withLock
+        val db = AtoonRepository.get(context).db
+        db.seedMangaUsers(listOf(owner.id to owner.url))
+        db.setRating(id, value)
+        works.value = db.userData()
+        mangaWorks.value = db.mangaUserData()
+    } }
     suspend fun read(context: Context, id: String) = withContext(Dispatchers.IO) { lock.withLock {
         val manga = Injekt.get<MangaRepository>().getMangaByUrlAndSourceId(id, AtoonSource.ID)
         if (manga?.favorite != true) return@withLock
@@ -130,9 +145,9 @@ internal fun AtoonRatingControl(manga: Manga, detailed: Boolean = false) {
     if (manga.source != AtoonSource.ID || !manga.favorite) return
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val values by AtoonUserData.works.collectAsState()
+    val values by AtoonUserData.mangaWorks.collectAsState()
     LaunchedEffect(Unit) { AtoonUserData.load(context) }
-    val value = values[manga.url] ?: AtoonWorkUser()
+    val value = values[manga.id] ?: AtoonWorkUser()
     var show by remember(manga.id) { mutableStateOf(false) }
     if (detailed) {
         Surface(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
@@ -153,8 +168,8 @@ internal fun AtoonRatingControl(manga: Manga, detailed: Boolean = false) {
         }
     }
     if (show) AlertDialog(onDismissRequest = { show = false }, title = { Text("별점") }, text = {
-        Row { (1..5).forEach { n -> TextButton(onClick = { scope.launch { AtoonUserData.rating(context, manga.url, n); show = false } }, contentPadding = PaddingValues(2.dp)) { Text(if (n <= (value.rating ?: 0)) "★" else "☆") } } }
-    }, confirmButton = { TextButton(onClick = { scope.launch { AtoonUserData.rating(context, manga.url, null); show = false } }) { Text("미평가") } },
+        Row { (1..5).forEach { n -> TextButton(onClick = { scope.launch { AtoonUserData.workRating(context, manga, n); show = false } }, contentPadding = PaddingValues(2.dp)) { Text(if (n <= (value.rating ?: 0)) "★" else "☆") } } }
+    }, confirmButton = { TextButton(onClick = { scope.launch { AtoonUserData.workRating(context, manga, null); show = false } }) { Text("미평가") } },
         dismissButton = { TextButton(onClick = { show = false }) { Text("취소") } })
 }
 
