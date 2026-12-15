@@ -58,14 +58,18 @@ internal data class AtoonWorkUser(val reads: Long = 0, val rating: Int? = null)
 internal object AtoonUserData {
     val preferences = MutableStateFlow(emptyList<AtoonPreference>())
     val works = MutableStateFlow(emptyMap<String, AtoonWorkUser>())
+    val mangaWorks = MutableStateFlow(emptyMap<Long, AtoonWorkUser>())
     private val lock = Mutex()
     private var loaded = false
     fun key(value: String) = value.trim().lowercase(java.util.Locale.ROOT)
     suspend fun load(context: Context) = withContext(Dispatchers.IO) { lock.withLock {
         if (!loaded) {
             val db = AtoonRepository.get(context).db
+            val registered = Injekt.get<MangaRepository>().getMangaBySourceId(AtoonSource.ID).filter { it.favorite }
+            db.seedMangaUsers(registered.map { it.id to it.url })
             preferences.value = db.preferences()
             works.value = db.userData()
+            mangaWorks.value = db.mangaUserData()
             loaded = true
         }
     } }
@@ -78,15 +82,17 @@ internal object AtoonUserData {
         val manga = Injekt.get<MangaRepository>().getMangaByUrlAndSourceId(id, AtoonSource.ID)
         if (manga?.favorite != true) return@withLock
         val db = AtoonRepository.get(context).db
-        db.setRating(id, value)
+        db.setSingleWorkRating(manga.id, id, value)
         works.value = db.userData()
+        mangaWorks.value = db.mangaUserData()
     } }
     suspend fun read(context: Context, id: String) = withContext(Dispatchers.IO) { lock.withLock {
         val manga = Injekt.get<MangaRepository>().getMangaByUrlAndSourceId(id, AtoonSource.ID)
         if (manga?.favorite != true) return@withLock
         val db = AtoonRepository.get(context).db
-        db.incrementReads(id)
+        db.recordRead(manga.id, id)
         works.value = db.userData()
+        mangaWorks.value = db.mangaUserData()
     } }
 }
 
