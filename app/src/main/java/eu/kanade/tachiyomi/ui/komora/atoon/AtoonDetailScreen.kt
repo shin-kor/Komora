@@ -55,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
@@ -190,9 +191,10 @@ internal fun AtoonPreviewDialog(
                         if (samples.isEmpty()) Text("미리보기 없음")
                         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
                             val imageWidth = maxWidth
+                            val imageSpacing = with(LocalDensity.current) { 1.toDp() }
                             LazyRow(
                                 modifier = Modifier.fillMaxSize(),
-                                horizontalArrangement = Arrangement.spacedBy(0.dp),
+                                horizontalArrangement = Arrangement.spacedBy(imageSpacing),
                             ) {
                         items(samples, key = { it.index }) { page ->
                             Column(Modifier.width(imageWidth).fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
