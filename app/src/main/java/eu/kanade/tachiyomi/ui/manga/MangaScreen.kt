@@ -400,8 +400,8 @@ class MangaScreen(
             },
             onEditInfoClicked = screenModel::showEditMangaInfoDialog,
             onRecommendClicked = {
-                if (successState.source.id == 0L) {
-                    navigator.push(ComicImportScreen(successState.manga.url, successState.manga.title))
+                if (vendor.onImport != null) {
+                    vendor.onImport.invoke()
                 } else {
                     openRecommends(navigator, screenModel.source?.getMainSource(), successState.manga)
                 }

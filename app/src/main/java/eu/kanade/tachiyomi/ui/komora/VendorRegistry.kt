@@ -45,6 +45,7 @@ internal object VendorRegistry {
     val sources: List<Source> get() = adapters.mapNotNull { it.source }
     val allKeys = adapters.map { it.key }.toSet() + DefaultVendor.key
     val filterOptions = listOf(AtoonVendor.key to "Atoon", DCtoonVendor.key to "DCtoon", DefaultVendor.key to "기타")
+    fun isCustomSource(sourceId: Long): Boolean = adapters.any { it.source?.id == sourceId }
     fun resolve(sourceId: Long): VendorAdapter = adapters.firstOrNull { it.source?.id == sourceId } ?: DefaultVendor
     fun initialize(application: Application) { adapters.forEach { it.initialize(application) } }
     suspend fun filterLibrary(context: Context, library: List<LibraryManga>, sourceFilter: Long?, selected: Set<String>): List<LibraryManga> {

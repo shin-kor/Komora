@@ -16,8 +16,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import eu.kanade.tachiyomi.ui.komora.KomoraDelete
-import eu.kanade.tachiyomi.ui.komora.KomoraDeleteDialog
 import eu.kanade.tachiyomi.ui.komora.KomoraErrorDialog
 import kotlinx.coroutines.CancellationException
 import androidx.compose.runtime.remember
@@ -388,18 +386,16 @@ data object LibraryTab : Tab {
                 )
             }
             is LibraryScreenModel.Dialog.DeleteManga -> {
-                if (dialog.manga.any(Manga::isLocal)) {
-                    KomoraDeleteDialog(dialog.manga, onDismissRequest) { files ->
-                        onDismissRequest()
-                        screenModel.clearSelection()
-                        scope.launch {
-                            try {
-                                KomoraDelete.works(context, dialog.manga.filter(Manga::isLocal), files)
-                                val remote = dialog.manga.filterNot(Manga::isLocal)
-                                if (remote.isNotEmpty()) screenModel.removeMangas(remote, true, files)
-                            } catch (e: CancellationException) { throw e } catch (e: Exception) { komoraError = e.message ?: "삭제 실패" }
-                        }
-                    }
+                if (dialog.manga.any(eu.kanade.tachiyomi.ui.komora.LocalWorkOperations::supports)) {
+                    eu.kanade.tachiyomi.ui.komora.LocalWorkLibraryDelete(
+                        context = context,
+                        mangas = dialog.manga,
+                        scope = scope,
+                        onDismiss = onDismissRequest,
+                        onClearSelection = screenModel::clearSelection,
+                        onRemoveRemote = { remote, files -> screenModel.removeMangas(remote, true, files) },
+                        onError = { komoraError = it },
+                    )
                 } else DeleteLibraryMangaDialog(
                     containsLocalManga = false,
                     onDismissRequest = onDismissRequest,

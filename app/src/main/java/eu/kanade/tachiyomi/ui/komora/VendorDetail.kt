@@ -16,6 +16,7 @@ internal data class VendorDetail(
     val onDelete: (() -> Unit)? = null,
     val onMove: ((Long, Int) -> Unit)? = null,
     val onManage: (() -> Unit)? = null,
+    val onImport: (() -> Unit)? = null,
 )
 
 @Composable

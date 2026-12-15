@@ -42,5 +42,6 @@ internal fun rememberLocalWorkDetail(context: Context, manga: Manga, navigator: 
         onDelete = { deleteWork = true },
         onMove = onMove,
         onManage = { navigator.push(KomoraManageScreen(manga.url)) },
+        onImport = { navigator.push(ComicImportScreen(manga.url, manga.title)) },
     )
 }
