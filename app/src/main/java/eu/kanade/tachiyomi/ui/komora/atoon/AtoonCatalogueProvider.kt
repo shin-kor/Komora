@@ -103,6 +103,7 @@ internal class AtoonCatalogueProvider(override val baseUrl: String) : AtoonProvi
                 language = field("Language"),
                 category = field("Type"),
                 date = card.selectFirst(".date")?.attr("data-posted")?.substringBefore(" ").orEmpty(),
+                pageCount = parseAtoonPageCount(card),
             )
         }.distinctBy { it.toonId }
         val current = page.queryParameter("page")?.toIntOrNull() ?: 1
