@@ -315,6 +315,7 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
                             if (latestBusy) break
                             try {
                                 val detail = repo.workDetail(comic)
+                                if (pageIndex == 0 && selectedPreview == null) repo.resolvePageCount(comic, detail)
                                 val sample = repo.previewSamples(detail).getOrNull(pageIndex) ?: continue
                                 if (repo.readyBitmap(detail.comic, sample.url) == null) {
                                     repo.decodePreview(detail.comic, sample.url)
