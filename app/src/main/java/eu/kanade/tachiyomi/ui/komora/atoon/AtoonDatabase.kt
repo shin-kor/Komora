@@ -55,6 +55,19 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
         }, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
+    // Replace the entire display-name set atomically, including removals.
+    fun replaceAliases(groupId: Long, names: Map<String, String>) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete("group_alias", "group_id=?", arrayOf(groupId.toString()))
+            names.forEach { (url, name) -> setAlias(groupId, url, name) }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun seedGroupRating(groupId: Long, legacyId: Long) {
         writableDatabase.execSQL("INSERT OR IGNORE INTO manga_user(manga_id,read_count,rating) SELECT ?,0,rating FROM manga_user WHERE manga_id=?", arrayOf(groupId, legacyId))
     }

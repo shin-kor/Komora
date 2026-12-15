@@ -54,13 +54,14 @@ internal object AtoonLibraryRepository {
     suspend fun workStats(db: AtoonDatabase): Map<Long, AtoonWorkUser> {
         val result = db.mangaUserData().toMutableMap()
         val originals = db.userData()
-        Injekt.get<MangaRepository>().getFavorites().filter(::isGroup).forEach { manga ->
+        val favorites = Injekt.get<MangaRepository>().getFavorites()
+        favorites.filter(::isGroup).forEach { manga ->
             val legacyId = manga.url.removePrefix(GROUP_PREFIX).takeIf { it.startsWith("legacy-") }?.removePrefix("legacy-")?.toLongOrNull()
             if (legacyId != null && manga.id !in result) db.seedGroupRating(manga.id, legacyId)
             val rating = if (manga.id in result) result[manga.id]?.rating else legacyId?.let { result[it]?.rating }
             result[manga.id] = AtoonWorkUser(chapters(manga).sumOf { originals[it.url]?.reads ?: 0L }, rating)
         }
-        Injekt.get<MangaRepository>().getFavorites().filter { it.source == AtoonSource.ID }.forEach { manga ->
+        favorites.filter { it.source == AtoonSource.ID }.forEach { manga ->
             val entries = chapters(manga)
             if (entries.size == 1 && entries.single().url == manga.url) {
                 result[manga.id] = AtoonWorkUser(originals[manga.url]?.reads ?: 0L, result[manga.id]?.rating)

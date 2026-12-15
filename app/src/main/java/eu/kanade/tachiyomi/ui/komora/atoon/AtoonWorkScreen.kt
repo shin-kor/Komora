@@ -57,7 +57,6 @@ internal class AtoonWorkScreen(private val mangaId: Long) : Screen() {
         var revision by remember { mutableStateOf(0) }
         var error by remember { mutableStateOf<String?>(null) }
         var preview by remember { mutableStateOf<AtoonComic?>(null) }
-        var info by remember { mutableStateOf<AtoonComic?>(null) }
         var rating by remember { mutableStateOf<AtoonComic?>(null) }
         var preference by remember { mutableStateOf<Pair<String, String>?>(null) }
         LaunchedEffect(mangaId, lifecycle, revision) {
@@ -106,16 +105,6 @@ internal class AtoonWorkScreen(private val mangaId: Long) : Screen() {
         )
         preview?.let { AtoonPreviewDialog(repo, it) { preview = null } }
         preference?.let { (kind, display) -> AtoonPreferenceDialog(kind, display) { preference = null } }
-        info?.let { comic ->
-            AlertDialog(onDismissRequest = { info = null }, title = { Text(comic.title) }, text = {
-                Column {
-                    Text(comic.authors.joinToString(", "))
-                    Text(listOf(comic.language, comic.category, comic.date).joinToString(" · "))
-                    Text(comic.tags.joinToString(", "))
-                    Text(comic.detailUrl)
-                }
-            }, confirmButton = { TextButton(onClick = { info = null }) { Text("닫기") } })
-        }
         rating?.let { comic ->
             AlertDialog(onDismissRequest = { rating = null }, title = { Text("회차 별점") }, text = {
                 Row { (1..5).forEach { n -> TextButton(onClick = { scope.launch { AtoonUserData.chapterRating(context, comic.toonId, n); rating = null } }) { Text(if (n <= (users[comic.toonId]?.rating ?: 0)) "★" else "☆") } } }
@@ -153,7 +142,7 @@ internal class AtoonWorkScreen(private val mangaId: Long) : Screen() {
                         val comic = entry.original
                         val open = { context.startActivity(ReaderActivity.newIntent(context, current.manga.id, chapter.id)) }
                         if (comic == null) {
-                            TextButton(onClick = open) { Text(chapter.name) }
+                            TextButton(onClick = open) { Text(aliases[chapter.url] ?: chapter.name) }
                         } else {
                             val value = users[comic.toonId] ?: entry.user
                             AtoonComicItem(

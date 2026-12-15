@@ -58,13 +58,21 @@ internal object AtoonMergeService {
         val target = selected.single { it.id == targetId }
         val ordered = listOf(target) + selected.filterNot { it.id == targetId }.sortedBy { it.id }
         val rows = ordered.flatMap { originals(it) }
-        require(rows.map { it.id }.distinct().size == rows.size) { "중복 원본이 있습니다." }
+        require(rows.map { it.id }.distinct().size == rows.size && rows.map { it.url }.distinct().size == rows.size) { "중복 원본이 있습니다." }
         val membership = AtoonLibraryRepository.memberships(mangas.getFavorites())
         require(rows.all { membership[it.url]?.id in ids }) { "회차 소속이 변경되었습니다." }
         val url = AtoonLibraryRepository.GROUP_PREFIX + java.util.UUID.randomUUID().toString()
         val flags = (target.chapterFlags and Manga.CHAPTER_SORTING_MASK.inv()) or Manga.CHAPTER_SORTING_CUSTOM
         Injekt.get<DatabaseHandler>().await(inTransaction = true) {
-            selected.forEach { work -> check(mangasQueries.getMangaById(work.id).executeAsOne().favorite) }
+            selected.forEach { work ->
+                check(mangasQueries.getMangaById(work.id).executeAsOne().favorite)
+                if (AtoonLibraryRepository.isGroup(work)) {
+                    val expected = rows.filter { membership[it.url]?.id == work.id }.map { it.id }.toSet()
+                    val actual = mergedQueries.selectByMergeId(work.id).executeAsList()
+                        .filter { it.manga_source == AtoonSource.ID }.mapNotNull { it.manga_id }.toSet()
+                    check(actual == expected) { "그룹 구성이 변경되었습니다." }
+                }
+            }
             mangasQueries.insertLogicalCollection(exh.source.MERGED_SOURCE_ID, url, flags, System.currentTimeMillis(), targetId)
             val group = mangasQueries.selectLastInsertedRowId().executeAsOne()
             mangas_categoriesQueries.copyCollectionCategories(group, targetId)
