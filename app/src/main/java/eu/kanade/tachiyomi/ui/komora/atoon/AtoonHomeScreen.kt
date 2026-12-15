@@ -148,6 +148,7 @@ internal class AtoonHomeScreen : Screen() {
             else -> Unit
         }
         if (showSettings) LibrarySettingsDialog(
+            showVendorFilter = false,
             onDismissRequest = { showSettings = false },
             screenModel = settings,
             category = state.activeCategory,

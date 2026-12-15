@@ -127,6 +127,8 @@ class LibraryPreferences(
         false,
     )
 
+    fun filterVendors() = preferenceStore.getStringSet("komora_library_vendors", setOf("atoon", "dctoon", "other"))
+
     fun filterCategoriesInclude() = preferenceStore.getStringSet(FILTER_LIBRARY_CATEGORIES_INCLUDE_PREF_KEY, emptySet())
 
     fun filterCategoriesExclude() = preferenceStore.getStringSet(FILTER_LIBRARY_CATEGORIES_EXCLUDE_PREF_KEY, emptySet())

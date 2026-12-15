@@ -175,7 +175,7 @@ internal fun AtoonPreviewDialog(
                             val imageWidth = maxWidth
                             LazyRow(
                                 modifier = Modifier.fillMaxSize(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
                             ) {
                         items(samples, key = { it.index }) { page ->
                             Column(Modifier.width(imageWidth).fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {

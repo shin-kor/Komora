@@ -349,7 +349,7 @@ class LibraryScreenModel(
             )
                 .fastAny { it != TriState.DISABLED } ||
                 // KMK -->
-                prefs.filterCategories
+                prefs.filterCategories || (sourceFilter == null && prefs.vendors != setOf("atoon", "dctoon", "other"))
             // KMK <--
         }
             .distinctUntilChanged()
@@ -750,6 +750,7 @@ class LibraryScreenModel(
             libraryPreferences.sourceBadge().changes(),
             libraryPreferences.useLangIcon().changes(),
             libraryPreferences.filterCategories().changes(),
+            libraryPreferences.filterVendors().changes(),
             // KMK <--
         ) {
             ItemPreferences(
@@ -772,6 +773,7 @@ class LibraryScreenModel(
                 sourceBadge = it[13] as Boolean,
                 useLangIcon = it[14] as Boolean,
                 filterCategories = it[15] as Boolean,
+                vendors = (it[16] as Set<*>).filterIsInstance<String>().toSet(),
             )
         }
     }
@@ -782,7 +784,28 @@ class LibraryScreenModel(
             getLibraryItemPreferencesFlow(),
             downloadCache.changes,
         ) { libraryManga, preferences, _ ->
-            libraryManga.filter { sourceFilter == null || it.manga.source == sourceFilter }.map { manga ->
+            val vendors = preferences.vendors
+            val allVendors = setOf("atoon", "dctoon", "other")
+            val dcIds = if (sourceFilter == null && vendors != allVendors && ("dctoon" in vendors || "other" in vendors)) {
+                eu.kanade.tachiyomi.ui.komora.KomoraCatalogueCache.update(this@LibraryScreenModel.preferences.context, libraryManga)
+                eu.kanade.tachiyomi.ui.komora.KomoraCatalogueCache.works.value.map { it.id }.toSet()
+            } else {
+                emptySet()
+            }
+            libraryManga.filter { row ->
+                if (sourceFilter != null) {
+                    row.manga.source == sourceFilter
+                } else if (vendors == allVendors) {
+                    true
+                } else {
+                    val vendor = when {
+                        row.manga.source == eu.kanade.tachiyomi.ui.komora.atoon.AtoonSource.ID -> "atoon"
+                        row.id in dcIds -> "dctoon"
+                        else -> "other"
+                    }
+                    vendor in vendors
+                }
+            }.map { manga ->
                 // Display mode based on user preference: take it from global library setting or category
                 // KMK -->
                 val source = sourceManager.getOrStub(manga.manga.source)
@@ -1704,6 +1727,7 @@ class LibraryScreenModel(
         // SY <--
         // KMK -->
         val filterCategories: Boolean,
+        val vendors: Set<String>,
         // KMK <--
     )
 
