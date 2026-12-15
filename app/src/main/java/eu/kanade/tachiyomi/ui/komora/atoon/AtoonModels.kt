@@ -14,6 +14,7 @@ internal data class AtoonComic(
     val language: String,
     val category: String,
     val date: String,
+    val pageCount: Int? = null,
 ) {
     val chapterName: String get() = title.trim().ifBlank { toonId.substringAfterLast('/') }
 }
