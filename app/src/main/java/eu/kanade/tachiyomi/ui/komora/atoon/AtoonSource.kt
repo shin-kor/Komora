@@ -199,9 +199,9 @@ internal object AtoonReaderPages {
         return pagesFromId(comic.toonId)
     }
 
-    suspend fun pagesFromId(comicId: String): List<Page> {
+    private suspend fun pageNumbers(comicId: String, metadataOnly: Boolean = false): List<Int> {
         val reader = readerUrl(comicId)
-        val numbers = fresh(pageCounts, comicId) ?: render(reader, "page list") { webView ->
+        val numbers = fresh(pageCounts, comicId) ?: render(reader, "page list", metadataOnly = metadataOnly) { webView ->
             val raw = evaluate(webView, """
                 (() => {
                     const values = Array.from(document.querySelectorAll('#single-page-select option'))
@@ -218,7 +218,14 @@ internal object AtoonReaderPages {
         if (fresh(pageCounts, comicId) == null) pageCounts.put(comicId, Cached(numbers, SystemClock.elapsedRealtime()))
         AtoonRepository.get(Injekt.get<Application>()).rememberPageCount(comicId, numbers.size)
         AtoonDiagnostics.add("Reader page list: ${numbers.size}; work: $comicId")
-        return numbers.map { number ->
+        return numbers
+    }
+
+    suspend fun queryPageCount(comicId: String): Int = pageNumbers(comicId, metadataOnly = true).size
+
+    suspend fun pagesFromId(comicId: String): List<Page> {
+        val reader = readerUrl(comicId)
+        return pageNumbers(comicId).map { number ->
             Page(number - 1, reader.newBuilder().fragment(number.toString()).build().toString())
         }
     }
@@ -269,17 +276,20 @@ internal object AtoonReaderPages {
         expected: HttpUrl,
         stage: String,
         force: Boolean = false,
+        metadataOnly: Boolean = false,
         extract: suspend (WebView) -> T?,
     ): T = renderLock.withLock {
         withContext(Dispatchers.Main) {
             handler.removeCallbacks(idleRelease)
-            if (force) releaseView()
+            if (force || metadataOnly) releaseView()
             val webView = reusableView ?: WebView(Injekt.get<Application>()).also {
                 reusableView = it
                 AtoonPerformance.viewOpened()
             }
             var succeeded = false
             try {
+                webView.settings.blockNetworkImage = metadataOnly
+                webView.settings.loadsImagesAutomatically = !metadataOnly
                 webView.settings.javaScriptEnabled = true
                 webView.settings.domStorageEnabled = true
                 webView.settings.allowFileAccess = false
@@ -311,7 +321,7 @@ internal object AtoonReaderPages {
                 if (webView.url != expected.toString()) webView.loadUrl(expected.toString())
                 var previous: T? = null
                 var stable = 0
-                val result = withTimeoutOrNull(30000L) {
+                val result = withTimeoutOrNull(if (metadataOnly) 8_000L else 30_000L) {
                     while (true) {
                         delay(200)
                         check(failure == null) { "Reader 조회 실패: $failure" }
@@ -334,7 +344,7 @@ internal object AtoonReaderPages {
                 succeeded = true
                 resolved
             } finally {
-                if (succeeded) handler.postDelayed(idleRelease, 15_000L)
+                if (succeeded && !metadataOnly) handler.postDelayed(idleRelease, 15_000L)
                 else releaseView()
             }
         }
