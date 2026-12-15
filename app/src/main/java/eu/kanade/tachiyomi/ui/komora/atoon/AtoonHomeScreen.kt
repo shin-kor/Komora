@@ -56,6 +56,33 @@ internal class AtoonHomeScreen : Screen() {
         val context = LocalContext.current
         val scope = rememberCoroutineScope()
         var showSettings by remember { mutableStateOf(false) }
+        var mergeSelection by remember { mutableStateOf(emptyList<tachiyomi.domain.manga.model.Manga>()) }
+        var mergeBusy by remember { mutableStateOf(false) }
+        var mergeError by remember { mutableStateOf<String?>(null) }
+        if (mergeSelection.isNotEmpty()) {
+            AtoonMergeDialog(mergeSelection, mergeBusy, onDismiss = { if (!mergeBusy) mergeSelection = emptyList() }) { target ->
+                if (!mergeBusy) {
+                    val ids = mergeSelection.map { it.id }.toSet()
+                    mergeBusy = true
+                    scope.launch {
+                        try {
+                            AtoonUserData.merge(context, ids, target)
+                            model.clearSelection()
+                            mergeSelection = emptyList()
+                            navigator.push(AtoonWorkScreen(target))
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            mergeError = e.message ?: "병합 실패"
+                        } finally { mergeBusy = false }
+                    }
+                }
+            }
+        }
+        mergeError?.let { message ->
+            androidx.compose.material3.AlertDialog(onDismissRequest = { mergeError = null }, title = { Text("병합 안내") },
+                text = { Text(message) }, confirmButton = { TextButton(onClick = { mergeError = null }) { Text("확인") } })
+        }
         val tabs: @Composable () -> Unit = {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(4.dp)) {
                 listOf("서재", "최신목록").forEachIndexed { index, title ->
@@ -95,6 +122,7 @@ internal class AtoonHomeScreen : Screen() {
                             TextButton(onClick = { model.markReadSelection(false) }) { Text("안 읽음") }
                             TextButton(onClick = model::openChangeCategoryDialog) { Text("분류") }
                             TextButton(onClick = model::openDeleteMangaDialog) { Text("삭제") }
+                            TextButton(enabled = state.selectedManga.size >= 2 && !mergeBusy, onClick = { mergeSelection = state.selectedManga }) { Text("병합") }
                         }
                     }) { padding ->
                         when {

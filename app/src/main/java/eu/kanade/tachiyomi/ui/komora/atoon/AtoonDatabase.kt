@@ -6,7 +6,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import org.json.JSONArray
 
-internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komora-atoon.db", null, 7) {
+internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komora-atoon.db", null, 8) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE comic (id TEXT PRIMARY KEY, url TEXT NOT NULL, title TEXT NOT NULL, cover TEXT, authors TEXT NOT NULL, tags TEXT NOT NULL, language TEXT NOT NULL, category TEXT NOT NULL, date TEXT NOT NULL, seen INTEGER NOT NULL DEFAULT 0)")
         db.execSQL("CREATE TABLE cache (key TEXT PRIMARY KEY, toon_id TEXT NOT NULL, kind TEXT NOT NULL, bytes INTEGER NOT NULL, accessed INTEGER NOT NULL)")
@@ -15,6 +15,7 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
         createTagTable(db)
         createUserTables(db)
         createMangaUserTable(db)
+        createMergeJournal(db)
     }
 
     private fun createDetailTable(db: SQLiteDatabase) {
@@ -34,6 +35,46 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
 
     private fun createMangaUserTable(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE IF NOT EXISTS manga_user (manga_id INTEGER PRIMARY KEY, read_count INTEGER NOT NULL DEFAULT 0, rating INTEGER CHECK(rating BETWEEN 1 AND 5))")
+    }
+
+
+    private fun createMergeJournal(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS merge_journal (id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL)")
+    }
+
+    fun pendingMerge(): String? = readableDatabase.rawQuery("SELECT payload FROM merge_journal WHERE id=1", null).use {
+        if (it.moveToFirst()) it.getString(0) else null
+    }
+
+    fun prepareMerge(payload: String) {
+        check(pendingMerge() == null) { "기존 병합 복구가 필요합니다." }
+        writableDatabase.insertOrThrow("merge_journal", null, ContentValues().apply {
+            put("id", 1)
+            put("payload", payload)
+        })
+    }
+
+    fun clearMerge() {
+        writableDatabase.delete("merge_journal", "id=1", null)
+    }
+
+    fun finishMerge(targetId: Long, removedIds: List<Long>, reads: Long) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.insertWithOnConflict("manga_user", null, ContentValues().apply {
+                put("manga_id", targetId)
+                put("read_count", reads)
+                putNull("rating")
+            }, SQLiteDatabase.CONFLICT_REPLACE)
+            removedIds.forEach { id ->
+                db.delete("manga_user", "manga_id=?", arrayOf(id.toString()))
+            }
+            db.delete("merge_journal", "id=1", null)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
     // Called after the common database is available; never overwrite existing work data.
@@ -200,6 +241,7 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
             db.execSQL("DROP TABLE IF EXISTS detail_complete")
         }
         if (oldVersion < 7) createMangaUserTable(db)
+        if (oldVersion < 8) createMergeJournal(db)
     }
 
     fun allTags(): List<AtoonStoredTag> = readableDatabase.rawQuery("SELECT namespace,name,display_name,search_value,last_seen FROM tag ORDER BY name COLLATE NOCASE,namespace", null).use { cursor ->

@@ -63,8 +63,9 @@ internal object AtoonUserData {
     private var loaded = false
     fun key(value: String) = value.trim().lowercase(java.util.Locale.ROOT)
     suspend fun load(context: Context) = withContext(Dispatchers.IO) { lock.withLock {
+        val db = AtoonRepository.get(context).db
+        AtoonMergeService.recover(db)
         if (!loaded) {
-            val db = AtoonRepository.get(context).db
             val registered = Injekt.get<MangaRepository>().getMangaBySourceId(AtoonSource.ID).filter { it.favorite }
             db.seedMangaUsers(registered.map { it.id to it.url })
             preferences.value = db.preferences()
@@ -73,13 +74,21 @@ internal object AtoonUserData {
             loaded = true
         }
     } }
+    suspend fun merge(context: Context, ids: Set<Long>, targetId: Long) = withContext(Dispatchers.IO) { lock.withLock {
+        val db = AtoonRepository.get(context).db
+        AtoonMergeService.merge(context, db, ids, targetId)
+        works.value = db.userData()
+        mangaWorks.value = db.mangaUserData()
+    } }
     suspend fun seedWork(context: Context, manga: Manga) = withContext(Dispatchers.IO) { lock.withLock {
         val db = AtoonRepository.get(context).db
+        AtoonMergeService.recover(db)
         db.seedMangaUsers(listOf(manga.id to manga.url))
         mangaWorks.value = db.mangaUserData()
     } }
     suspend fun preference(context: Context, kind: String, display: String, color: Int?) = withContext(Dispatchers.IO) { lock.withLock {
         val db = AtoonRepository.get(context).db
+        AtoonMergeService.recover(db)
         db.setPreference(kind, display, color)
         preferences.value = db.preferences()
     } }
@@ -87,6 +96,7 @@ internal object AtoonUserData {
         val manga = Injekt.get<MangaRepository>().getMangaByUrlAndSourceId(id, AtoonSource.ID)
         if (manga?.favorite != true) return@withLock
         val db = AtoonRepository.get(context).db
+        AtoonMergeService.recover(db)
         db.setSingleWorkRating(manga.id, id, value)
         works.value = db.userData()
         mangaWorks.value = db.mangaUserData()
@@ -95,12 +105,14 @@ internal object AtoonUserData {
         val current = Injekt.get<MangaRepository>().getMangaById(manga.id)
         if (current.source != AtoonSource.ID || !current.favorite) return@withLock
         val db = AtoonRepository.get(context).db
+        AtoonMergeService.recover(db)
         db.setMangaRating(current.id, current.url, value)
         mangaWorks.value = db.mangaUserData()
     } }
     suspend fun chapterRating(context: Context, id: String, value: Int?) = withContext(Dispatchers.IO) { lock.withLock {
         val owner = AtoonLibraryRepository.owner(id) ?: return@withLock
         val db = AtoonRepository.get(context).db
+        AtoonMergeService.recover(db)
         db.seedMangaUsers(listOf(owner.id to owner.url))
         db.setRating(id, value)
         works.value = db.userData()
@@ -109,6 +121,7 @@ internal object AtoonUserData {
     suspend fun read(context: Context, id: String) = withContext(Dispatchers.IO) { lock.withLock {
         val manga = AtoonLibraryRepository.owner(id) ?: return@withLock
         val db = AtoonRepository.get(context).db
+        AtoonMergeService.recover(db)
         db.seedMangaUsers(listOf(manga.id to manga.url))
         db.recordRead(manga.id, id)
         works.value = db.userData()

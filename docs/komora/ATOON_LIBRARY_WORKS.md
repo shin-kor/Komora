@@ -13,3 +13,7 @@ Approved scope: one original belongs to at most one favorite Atoon work; represe
 M-B: ownership-aware creation and refresh; preserve original metadata, prevent duplicate registration. M-C: common list row and separate work/original UI. M-D: latest-list membership, per-chapter reader accounting and cache protection. M-E: merge with transactional/recoverable chapter reparenting and download migration. M-F: split, removal, editing and ordering. M-G: integration validation.
 
 Before enabling merge, verify common DB chapter reparenting, history, chapter flags, download paths and recovery across DB/file failures. Keep existing source IDs and no automatic data deletion. One commit/build per cycle; unit and emulator CI remain paused.
+
+## M-E first implementation
+- Atomic common-DB chapter reparenting and favorite changes; existing IDs preserved. Atoon DB v8 adds a single durable merge journal and idempotent stats completion. Selected non-representative works become non-favorites rather than being deleted. Representative category retained.
+- Download/queue guard: refuse any selected work with a download folder or queued chapter. File migration, split/unmerge and device regression are not yet enabled. No files deleted or moved.

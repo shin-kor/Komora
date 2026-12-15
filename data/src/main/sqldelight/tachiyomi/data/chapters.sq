@@ -168,3 +168,8 @@ WHERE _id = :chapterId;
 
 selectLastInsertedRowId:
 SELECT last_insert_rowid();
+
+-- Move an existing chapter without deleting its history or progress.
+moveExistingChapter:
+UPDATE chapters SET manga_id = :targetId, source_order = :orderIndex, chapter_number = :number
+WHERE _id = :chapterId;
