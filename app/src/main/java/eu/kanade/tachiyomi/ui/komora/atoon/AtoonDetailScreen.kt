@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -191,13 +192,15 @@ internal fun AtoonPreviewDialog(
                         if (samples.isEmpty()) Text("미리보기 없음")
                         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
                             val imageWidth = maxWidth
+                            val availableHeight = maxHeight
+                            val labelHeight = 26.dp
+                            val imageHeight = (availableHeight - labelHeight).coerceAtLeast(1.dp)
                             val imageSpacing = with(LocalDensity.current) { 1.toDp() }
                             LazyRow(
                                 modifier = Modifier.fillMaxSize(),
                                 horizontalArrangement = Arrangement.spacedBy(imageSpacing),
                             ) {
                         items(samples, key = { it.index }) { page ->
-                            Column(Modifier.width(imageWidth).fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
                                 val bitmap by produceState<Bitmap?>(repo.readyBitmap(info.comic, page.url), page.url, retry) {
                                     try {
                                         if (value == null) value = repo.decodePreview(info.comic, page.url)
@@ -208,6 +211,9 @@ internal fun AtoonPreviewDialog(
                                     }
                                 }
                                 val image = bitmap
+                                val fittedWidth = image?.let { (imageHeight * (it.width.toFloat() / it.height.coerceAtLeast(1))).coerceAtMost(imageWidth) } ?: (imageWidth * 0.65f)
+                                val fittedHeight = image?.let { (fittedWidth * (it.height.toFloat() / it.width.coerceAtLeast(1))).coerceAtMost(imageHeight) } ?: imageHeight
+                                Column(Modifier.width(fittedWidth).height(availableHeight), horizontalAlignment = Alignment.CenterHorizontally) {
                                 LaunchedEffect(image) {
                                     if (image != null && page.index == samples.firstOrNull()?.index && !measured) {
                                         measured = true
@@ -217,12 +223,12 @@ internal fun AtoonPreviewDialog(
                                 }
                                 if (image != null) {
                                     Image(image.asImageBitmap(), contentDescription = "미리보기",
-                                        modifier = Modifier.fillMaxWidth().weight(1f), contentScale = ContentScale.Fit)
+                                        modifier = Modifier.size(fittedWidth, fittedHeight), contentScale = ContentScale.Fit)
                                 } else {
                                     CachedDetailImage(repo, info.comic, page.url, "sample",
-                                        Modifier.fillMaxWidth().weight(1f), generation)
+                                        Modifier.size(fittedWidth, fittedHeight), generation)
                                 }
-                                Text("${page.index + 1} 페이지", modifier = Modifier.padding(top = 6.dp))
+                                Text("${page.index + 1} 페이지", modifier = Modifier.padding(top = 2.dp), maxLines = 1)
                             }
                         }
                             }
