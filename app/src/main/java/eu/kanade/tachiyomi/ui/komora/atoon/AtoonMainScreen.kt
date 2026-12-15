@@ -96,6 +96,7 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
         var coverGeneration by mutableStateOf(0)
         var loadedBase: String? = null
         var lastRefresh = 0L
+        val visitedCursors = mutableSetOf<String>()
     }
     private var savedIndex = 0
     private var savedOffset = 0
@@ -184,15 +185,21 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
                 finally { favoriteBusy = false }
             }
         }
-        suspend fun saveLatest(base: String) = withContext(Dispatchers.IO) {
-            val ids = JSONArray(runtime.rows.take(LATEST_CACHE_LIMIT).map { it.toonId })
+        suspend fun saveLatest(base: String) {
+            val snapshot = runtime.rows.take(LATEST_CACHE_LIMIT)
+            val cursor = if (runtime.rows.size <= LATEST_CACHE_LIMIT) runtime.cursor else AtoonSearch.url(base, null, null).toString()
+            val refreshed = runtime.lastRefresh
+            withContext(Dispatchers.IO) {
+            val ids = JSONArray(snapshot.map { it.toonId })
             cache.edit().putString("base", base).putString("ids", ids.toString())
-                .putString("cursor", if (runtime.rows.size <= LATEST_CACHE_LIMIT) runtime.cursor else AtoonSearch.url(base, null, null).toString())
-                .putLong("refreshed", runtime.lastRefresh).apply()
+                .putString("cursor", cursor)
+                .putLong("refreshed", refreshed).apply()
+            }
         }
 
         fun fetch(reset: Boolean) {
             if (!initialized || busy || (!reset && runtime.cursor == null)) return
+            error = null
             val base = AtoonSettings.baseUrl(context)
             if (runtime.loadedBase != null && runtime.loadedBase != base && !reset) return
             val sameBase = runtime.loadedBase == base
@@ -229,7 +236,12 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
                         val atTop = state.firstVisibleItemIndex == 0 && state.firstVisibleItemScrollOffset == 0
                         runtime.rows = merged
                         // Rewalk the current site's pagination after new rows shift page boundaries.
-                        runtime.cursor = if (reset) next else next.takeUnless { it == oldCursor }
+                        if (reset) runtime.visitedCursors.clear()
+                        else if (oldCursor != null) {
+                            if (runtime.visitedCursors.size >= 512) runtime.visitedCursors.clear()
+                            runtime.visitedCursors.add(oldCursor)
+                        }
+                        runtime.cursor = next?.takeUnless { it in runtime.visitedCursors }
                         runtime.loadedBase = base
                         if (reset) runtime.lastRefresh = System.currentTimeMillis()
                         if (isLatest && runtime.rows.size <= LATEST_CACHE_LIMIT) saveLatest(base)
@@ -256,6 +268,7 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
                 runtime.rows = emptyList()
                 runtime.cursor = null
                 runtime.lastRefresh = 0L
+                runtime.visitedCursors.clear()
             }
             if (isLatest && runtime.rows.isEmpty()) {
                 try {
@@ -283,14 +296,16 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
         val latestRows by rememberUpdatedState(runtime.rows)
         val selectedPreview by rememberUpdatedState(previewComic)
         val latestBusy by rememberUpdatedState(busy)
-        LaunchedEffect(runtime.coverGeneration, lifecycle, busy) {
-            if (busy) return@LaunchedEffect
+        LaunchedEffect(runtime.coverGeneration, lifecycle, busy, opening) {
+            if (busy || opening) return@LaunchedEffect
             lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 val completed = mutableSetOf<String>()
                 val attempts = mutableMapOf<String, Long>()
                 while (currentCoroutineContext().isActive) {
                     if (AtoonPerformance.underPressure()) { delay(1000); continue }
                     val rows = latestRows
+                    if (completed.size >= 1000) completed.clear()
+                    if (attempts.size >= 1000) attempts.clear()
                     if (AtoonPerformance.enabled.value) AtoonPerformance.queue((rows.size - completed.size).coerceAtLeast(0))
                     val first = state.firstVisibleItemIndex
                     val last = state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: first
@@ -319,7 +334,7 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
                     }
                     if (selectedPreview == null && !latestBusy && !AtoonPerformance.underPressure()) {
                         val now = android.os.SystemClock.elapsedRealtime()
-                        val next = (near + rows).firstOrNull { it.toonId !in completed && now - (attempts[it.toonId] ?: -60_000L) >= 30_000L }
+                        val next = near.firstOrNull { it.toonId !in completed && now - (attempts[it.toonId] ?: -60_000L) >= 30_000L }
                         if (next != null) {
                             attempts[next.toonId] = now
                             try {
@@ -338,6 +353,12 @@ internal class AtoonMainScreen(private val searchKind: String? = null, private v
             onDispose {
                 savedIndex = state.firstVisibleItemIndex
                 savedOffset = state.firstVisibleItemScrollOffset
+                // Retain a bounded list only when the current position remains in the retained prefix.
+                if (isLatest && runtime.rows.size > LATEST_CACHE_LIMIT && savedIndex < LATEST_CACHE_LIMIT - 10) {
+                    runtime.rows = runtime.rows.take(LATEST_CACHE_LIMIT)
+                    runtime.cursor = AtoonSearch.url(runtime.loadedBase ?: AtoonSettings.baseUrl(context), null, null).toString()
+                    runtime.visitedCursors.clear()
+                }
             }
         }
         LaunchedEffect(state) {
