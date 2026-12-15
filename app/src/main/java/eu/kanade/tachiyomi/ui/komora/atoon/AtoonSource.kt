@@ -216,6 +216,7 @@ internal object AtoonReaderPages {
                 .takeIf { it.isNotEmpty() && it.size <= 5000 && it == (1..it.size).toList() }
         }
         if (fresh(pageCounts, comicId) == null) pageCounts.put(comicId, Cached(numbers, SystemClock.elapsedRealtime()))
+        AtoonRepository.get(Injekt.get<Application>()).rememberPageCount(comicId, numbers.size)
         AtoonDiagnostics.add("Reader page list: ${numbers.size}; work: $comicId")
         return numbers.map { number ->
             Page(number - 1, reader.newBuilder().fragment(number.toString()).build().toString())
