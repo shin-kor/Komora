@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.ui.komora.atoon
 
+import android.accounts.Account
 import android.app.Activity
 import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -17,6 +18,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,12 +33,14 @@ import cafe.adriel.voyager.navigator.currentOrThrow
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.auth.api.identity.ClearTokenRequest
 import com.google.android.gms.common.api.Scope
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.util.Screen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import tachiyomi.presentation.core.components.material.Scaffold
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal class AtoonDriveProbeScreen : Screen() {
     @Composable
@@ -46,78 +51,132 @@ internal class AtoonDriveProbeScreen : Screen() {
         val scope = rememberCoroutineScope()
         val client = remember { Identity.getAuthorizationClient(context) }
         var folder by remember { mutableStateOf(prefs.getString("folder", "").orEmpty()) }
-        var token by remember { mutableStateOf<String?>(null) }
+        var enabled by remember { mutableStateOf(prefs.getBoolean("auth-enabled", false)) }
         var busy by remember { mutableStateOf(false) }
         var message by remember { mutableStateOf("Google 인증 필요") }
-
-        fun accept(result: AuthorizationResult) {
-            token = result.accessToken
-            busy = false
-            message = if (token.isNullOrBlank()) "Drive 권한이 승인되지 않았습니다." else "인증 완료. PC에서 생성한 폴더 ID를 입력하세요."
+        val active = remember { AtomicBoolean(true) }
+        DisposableEffect(Unit) {
+            active.set(true)
+            onDispose { active.set(false) }
         }
-        val authorization = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
-            if (result.resultCode != Activity.RESULT_OK) {
-                token = null
-                busy = false
-                message = "Google 인증 취소"
-            } else {
+
+        fun fail(text: String) {
+            busy = false
+            message = text
+        }
+
+        @Suppress("DEPRECATION")
+        fun accept(result: AuthorizationResult, test: Boolean) {
+            val access = result.accessToken
+            if (access.isNullOrBlank()) {
+                fail("Drive 권한이 승인되지 않았습니다.")
+                return
+            }
+            // Only the opt-in and optional account selector are stored, never OAuth tokens.
+            val account = result.toGoogleSignInAccount()?.account?.name
+            val previous = prefs.getString("account", null)
+            if (previous != null && account != null && previous != account) {
+                fail("다른 Google 계정입니다. 기존 인증 정보를 제거한 후 다시 인증하세요.")
+                return
+            }
+            prefs.edit().putBoolean("auth-enabled", true).apply {
+                if (account != null) putString("account", account)
+            }.apply()
+            enabled = true
+            if (!test) {
+                fail("Google 인증 확인 완료. 이후 테스트에서 자동 갱신합니다.")
+                return
+            }
+            val id = folder.trim()
+            message = "JSON 송수신 검증 중…"
+            scope.launch {
+                var clearing = false
                 try {
-                    accept(client.getAuthorizationResultFromIntent(result.data))
-                } catch (_: Exception) {
-                    token = null
-                    busy = false
-                    message = "Google 인증 실패. Cloud 프로젝트 및 Android OAuth 등록을 확인하세요."
+                    message = AtoonDriveProbe(access).test(id)
+                    prefs.edit().putString("folder", id).apply()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: AtoonDriveUnauthorized) {
+                    // Do not automatically repeat a write if an upload might already have happened.
+                    try {
+                        clearing = true
+                        client.clearToken(ClearTokenRequest.builder().setToken(access).build())
+                            .addOnCompleteListener {
+                                if (active.get()) fail("Google 인증 갱신이 필요합니다. 송수신 테스트를 다시 실행하세요.")
+                            }
+                        return@launch
+                    } catch (_: Exception) {
+                        clearing = false
+                        message = "Google 인증 갱신 필요. 다시 인증하세요."
+                    }
+                } catch (e: Exception) {
+                    message = if (e is IllegalArgumentException || e is IllegalStateException) e.message ?: "검증 실패" else "연결 실패. 계정, 권한 및 네트워크를 확인하세요."
+                } finally {
+                    if (!clearing) busy = false
                 }
             }
         }
+
+        val authorization = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+            if (result.resultCode != Activity.RESULT_OK) {
+                fail("Google 인증 취소")
+            } else {
+                try {
+                    accept(client.getAuthorizationResultFromIntent(result.data), false)
+                } catch (_: Exception) {
+                    fail("Google 인증 실패. Cloud 프로젝트 및 Android OAuth 등록을 확인하세요.")
+                }
+            }
+        }
+
+        fun authorize(interactive: Boolean, test: Boolean = false) {
+            if (busy) return
+            busy = true
+            message = "Google 인증 확인 중…"
+            try {
+                val builder = AuthorizationRequest.builder().setRequestedScopes(listOf(Scope(AtoonDriveProbe.SCOPE)))
+                prefs.getString("account", null)?.let { builder.setAccount(Account(it, "com.google")) }
+                client.authorize(builder.build()).addOnSuccessListener { result ->
+                    if (!active.get()) return@addOnSuccessListener
+                    try {
+                        if (result.hasResolution()) {
+                            if (interactive) {
+                                authorization.launch(IntentSenderRequest.Builder(checkNotNull(result.pendingIntent).intentSender).build())
+                            } else {
+                                fail("Google 계정 인증 버튼을 눌러 권한을 다시 확인하세요.")
+                            }
+                        } else {
+                            accept(result, test)
+                        }
+                    } catch (_: Exception) {
+                        fail("Google 인증을 완료할 수 없습니다.")
+                    }
+                }.addOnFailureListener {
+                    if (active.get()) fail("Google 인증 실패. Play 서비스와 OAuth 등록을 확인하세요.")
+                }
+            } catch (_: Exception) {
+                fail("Google Play 서비스를 확인하세요.")
+            }
+        }
+
+        LaunchedEffect(Unit) {
+            if (enabled) authorize(interactive = false)
+        }
+
         Scaffold(topBar = { AppBar(title = "Google Drive 연결 테스트", navigateUp = { navigator.pop() }) }) { padding ->
             Column(Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("서재, 이미지, ZIP은 전송하지 않습니다. PC에서 생성한 테스트 폴더에 임의 JSON만 저장합니다.")
-                Button(enabled = !busy, onClick = {
-                    token = null
-                    busy = true
-                    message = "Google 인증 중…"
-                    val request = AuthorizationRequest.builder().setRequestedScopes(listOf(Scope(AtoonDriveProbe.SCOPE))).build()
-                    try {
-                        client.authorize(request).addOnSuccessListener { result ->
-                        try {
-                            if (result.hasResolution()) {
-                                authorization.launch(IntentSenderRequest.Builder(checkNotNull(result.pendingIntent).intentSender).build())
-                            } else accept(result)
-                        } catch (_: Exception) {
-                            busy = false
-                            message = "Google 인증 화면을 열 수 없습니다."
-                        }
-                    }.addOnFailureListener {
-                        busy = false
-                        message = "Google 인증 실패. Play 서비스와 OAuth 등록을 확인하세요."
-                    }
-                    } catch (_: Exception) {
-                        busy = false
-                        message = "Google Play 서비스를 확인하세요."
-                    }
-                }) { Text("Google 계정 인증") }
+                Button(enabled = !busy, onClick = { authorize(interactive = true) }) { Text("Google 계정 인증") }
                 OutlinedTextField(value = folder, onValueChange = { folder = it }, modifier = Modifier.fillMaxWidth(),
                     enabled = !busy, label = { Text("PC 테스트 폴더 ID") }, singleLine = true)
-                Button(enabled = !busy && !token.isNullOrBlank() && folder.isNotBlank(), onClick = {
-                    val access = token ?: return@Button
-                    val id = folder.trim()
-                    busy = true
-                    message = "JSON 송수신 검증 중…"
-                    scope.launch {
-                        try {
-                            message = AtoonDriveProbe(access).test(id)
-                            prefs.edit().putString("folder", id).apply()
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            message = if (e is IllegalArgumentException || e is IllegalStateException) e.message ?: "검증 실패" else "연결 실패. 계정, 권한 및 네트워크를 확인하세요."
-                        } finally {
-                            busy = false
-                        }
-                    }
+                Button(enabled = !busy && enabled && folder.isNotBlank(), onClick = {
+                    authorize(interactive = false, test = true)
                 }) { Text("JSON 송수신 테스트") }
-                TextButton(enabled = !busy && token != null, onClick = { token = null; message = "세션 인증 정보 제거 완료" }) { Text("세션 종료") }
+                TextButton(enabled = !busy && enabled, onClick = {
+                    prefs.edit().remove("auth-enabled").remove("account").apply()
+                    enabled = false
+                    message = "이 기기의 연결 설정 제거 완료. Google 계정 전체 권한은 유지됩니다."
+                }) { Text("이 기기 인증 정보 제거") }
                 if (busy) CircularProgressIndicator()
                 Text(message)
             }

@@ -19,6 +19,8 @@ import java.io.ByteArrayOutputStream
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
+internal class AtoonDriveUnauthorized : IllegalStateException("Google 인증 갱신 필요")
+
 /** Only the explicitly created connection-test folder is writable. No library or image data. */
 internal class AtoonDriveProbe(private val token: String) {
     companion object {
@@ -55,6 +57,7 @@ internal class AtoonDriveProbe(private val token: String) {
         val request = Request.Builder().url(url.build()).header("Authorization", "Bearer $token")
         if (body != null) request.post(body)
         http.newCall(request.build()).execute().use { response ->
+            if (response.code == 401) throw AtoonDriveUnauthorized()
             check(response.isSuccessful) { "Google API HTTP ${response.code}. 계정, 권한 및 폴더 ID를 확인하세요." }
             val data = checkNotNull(response.body)
             require(data.contentLength() <= MAX_RESPONSE) { "응답 제한 초과" }
