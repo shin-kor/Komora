@@ -74,6 +74,93 @@ internal object AtoonUserData {
             loaded = true
         }
     } }
+    // Explicit entry point for the future sync engine. Capture under the same lock as local edits.
+    suspend fun syncSnapshot(context: Context): org.json.JSONObject = withContext(Dispatchers.IO) { lock.withLock {
+        val db = AtoonRepository.get(context).db
+        AtoonMergeService.recover(db)
+        AtoonSyncSnapshot.capture(context, db)
+    } }
+    // These primitive adapters are called only after the sync engine validates an event.
+    // Structural editing of groups and inbox/revision commit is deliberately separate.
+    suspend fun syncSetStandaloneMembership(context: Context, comic: AtoonComic, favorite: Boolean): Boolean =
+        withContext(Dispatchers.IO) { lock.withLock {
+            val id = requireNotNull(AtoonSyncSnapshot.originalId(comic.toonId))
+            val db = AtoonRepository.get(context).db
+            AtoonMergeService.recover(db)
+            val mangas = Injekt.get<MangaRepository>()
+            val owners = AtoonLibraryRepository.memberships(mangas.getFavorites())
+                .filterKeys { AtoonSyncSnapshot.originalId(it) == id }.values.distinctBy { it.id }
+            require(owners.size <= 1) { "동일 원본의 중복 소속을 확인하세요." }
+            val owner = owners.singleOrNull()
+            if (owner != null) {
+                require(!AtoonLibraryRepository.isGroup(owner) &&
+                    AtoonLibraryRepository.chapters(owner).size == 1 &&
+                    AtoonSyncSnapshot.originalId(owner.url) == id) { "병합 작품은 구조 변경으로 처리해야 합니다." }
+            }
+            if (!favorite) {
+                if (owner != null) check(Injekt.get<eu.kanade.domain.manga.interactor.UpdateManga>().awaitUpdateFavorite(owner.id, false))
+            } else if (owner == null) {
+                val matches = mangas.getMangaBySourceId(AtoonSource.ID).filter { AtoonSyncSnapshot.originalId(it.url) == id }
+                require(matches.size <= 1) { "동일 원본의 로컬 레코드를 확인하세요." }
+                val existing = matches.singleOrNull()
+                if (existing != null) require(AtoonLibraryRepository.chapters(existing).let { chapters ->
+                    chapters.isEmpty() || (chapters.size == 1 && AtoonSyncSnapshot.originalId(chapters.single().url) == id)
+                }) { "기존 병합 작품을 확인하세요." }
+                val local = if (existing != null) comic.copy(toonId = existing.url) else comic
+                if (db.comics(listOf(local.toonId)).isEmpty()) db.putComics(listOf(local))
+                val (manga, _) = ensureAtoonChapter(local)
+                require(AtoonLibraryRepository.chapters(manga).size == 1) { "기존 병합 작품을 확인하세요." }
+                check(Injekt.get<eu.kanade.domain.manga.interactor.UpdateManga>().awaitUpdateFavorite(manga.id, true))
+                db.seedMangaUsers(listOf(manga.id to manga.url))
+            }
+            works.value = db.userData()
+            mangaWorks.value = AtoonLibraryRepository.workStats(db)
+            true
+        } }
+
+    // Independent work/chapter ratings; return false when the required local identity is not yet available.
+    suspend fun syncSetRating(context: Context, key: String, value: Int?): Boolean = withContext(Dispatchers.IO) { lock.withLock {
+        require(value == null || value in 1..5)
+        val db = AtoonRepository.get(context).db
+        AtoonMergeService.recover(db)
+        val repo = Injekt.get<MangaRepository>()
+        val candidates = if (key.startsWith("group:")) {
+            repo.getFavorites().filter(AtoonLibraryRepository::isGroup)
+                .filter { "group:" + AtoonSyncSnapshot.groupId(it.url, db) == key }
+        } else {
+            require(key.matches(Regex("(work|chapter):atoon:[1-9][0-9]*")))
+            val id = key.substringAfter(':')
+            repo.getMangaBySourceId(AtoonSource.ID).filter { AtoonSyncSnapshot.originalId(it.url) == id }
+        }
+        require(candidates.size <= 1) { "별점 원본이 중복됩니다." }
+        val manga = candidates.singleOrNull() ?: return@withLock false
+        if (key.startsWith("chapter:")) db.setRating(manga.url, value)
+        else db.setMangaRating(manga.id, manga.url, value)
+        works.value = db.userData()
+        mangaWorks.value = AtoonLibraryRepository.workStats(db)
+        true
+    } }
+
+    suspend fun syncSetPreference(context: Context, key: String, display: String, color: String?): Boolean =
+        withContext(Dispatchers.IO) { lock.withLock {
+            val kind = key.substringBefore(':')
+            val label = if (kind == "tag") when {
+                display.startsWith("female:", true) -> display.substringAfter(':') + " ♀"
+                display.startsWith("male:", true) -> display.substringAfter(':') + " ♂"
+                else -> display
+            } else display
+            require(AtoonSyncSnapshot.preferenceKey(kind, label) == key)
+            require(color == null || color.matches(Regex("#[0-9a-fA-F]{6}")))
+            val db = AtoonRepository.get(context).db
+            AtoonMergeService.recover(db)
+            val existing = db.preferences().filter { AtoonSyncSnapshot.preferenceKey(it.kind, it.name) == key }
+            require(existing.size <= 1) { "중복 선호 항목을 확인하세요." }
+            db.setPreference(kind, existing.singleOrNull()?.display ?: label,
+                color?.substring(1)?.toLong(16)?.let { (it or 0xFF000000L).toInt() })
+            preferences.value = db.preferences()
+            true
+        } }
+
     suspend fun merge(context: Context, ids: Set<Long>, targetId: Long) = withContext(Dispatchers.IO) { lock.withLock {
         val db = AtoonRepository.get(context).db
         val groupId = AtoonMergeService.merge(context, db, ids, targetId)
@@ -224,3 +311,4 @@ internal class AtoonPreferencesScreen(private val kind: String) : Screen() {
         editing?.let { AtoonPreferenceDialog(kind, it) { editing = null } }
     }
 }
+

@@ -6,7 +6,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import org.json.JSONArray
 
-internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komora-atoon.db", null, 9) {
+internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komora-atoon.db", null, 10) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE comic (id TEXT PRIMARY KEY, url TEXT NOT NULL, title TEXT NOT NULL, cover TEXT, authors TEXT NOT NULL, tags TEXT NOT NULL, language TEXT NOT NULL, category TEXT NOT NULL, date TEXT NOT NULL, seen INTEGER NOT NULL DEFAULT 0)")
         db.execSQL("CREATE TABLE cache (key TEXT PRIMARY KEY, toon_id TEXT NOT NULL, kind TEXT NOT NULL, bytes INTEGER NOT NULL, accessed INTEGER NOT NULL)")
@@ -17,6 +17,21 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
         createMangaUserTable(db)
         createMergeJournal(db)
         createGroupAliases(db)
+        createSyncIds(db)
+    }
+
+    private fun createSyncIds(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS sync_group_identity (local_url TEXT PRIMARY KEY, uuid TEXT NOT NULL UNIQUE)")
+    }
+
+    fun syncLegacyGroupId(localUrl: String): String {
+        val db = writableDatabase
+        db.execSQL("INSERT OR IGNORE INTO sync_group_identity(local_url,uuid) VALUES(?,?)",
+            arrayOf(localUrl, java.util.UUID.randomUUID().toString()))
+        return db.rawQuery("SELECT uuid FROM sync_group_identity WHERE local_url=?", arrayOf(localUrl)).use {
+            check(it.moveToFirst())
+            it.getString(0)
+        }
     }
 
     private fun createDetailTable(db: SQLiteDatabase) {
@@ -293,6 +308,7 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
         if (oldVersion < 7) createMangaUserTable(db)
         if (oldVersion < 8) createMergeJournal(db)
         if (oldVersion < 9) createGroupAliases(db)
+        if (oldVersion < 10) createSyncIds(db)
     }
 
     fun allTags(): List<AtoonStoredTag> = readableDatabase.rawQuery("SELECT namespace,name,display_name,search_value,last_seen FROM tag ORDER BY name COLLATE NOCASE,namespace", null).use { cursor ->
@@ -409,3 +425,4 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
     }
     fun removeCache(key: String) { writableDatabase.delete("cache", "key=?", arrayOf(key)) }
 }
+
