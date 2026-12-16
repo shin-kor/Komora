@@ -6,7 +6,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import org.json.JSONArray
 
-internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komora-atoon.db", null, 10) {
+internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komora-atoon.db", null, 11) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE comic (id TEXT PRIMARY KEY, url TEXT NOT NULL, title TEXT NOT NULL, cover TEXT, authors TEXT NOT NULL, tags TEXT NOT NULL, language TEXT NOT NULL, category TEXT NOT NULL, date TEXT NOT NULL, seen INTEGER NOT NULL DEFAULT 0)")
         db.execSQL("CREATE TABLE cache (key TEXT PRIMARY KEY, toon_id TEXT NOT NULL, kind TEXT NOT NULL, bytes INTEGER NOT NULL, accessed INTEGER NOT NULL)")
@@ -18,6 +18,7 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
         createMergeJournal(db)
         createGroupAliases(db)
         createSyncIds(db)
+        createSyncJournal(db)
     }
 
     private fun createSyncIds(db: SQLiteDatabase) {
@@ -32,6 +33,78 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
             check(it.moveToFirst())
             it.getString(0)
         }
+    }
+
+    private fun createSyncJournal(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS sync_state (id INTEGER PRIMARY KEY CHECK(id=1), writer TEXT NOT NULL, next_seq INTEGER NOT NULL, snapshot TEXT NOT NULL, revisions TEXT NOT NULL)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS sync_outbox (seq INTEGER PRIMARY KEY, event TEXT NOT NULL, uploaded INTEGER NOT NULL DEFAULT 0)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS sync_inbox (event_id TEXT PRIMARY KEY, payload TEXT NOT NULL)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS sync_conflict (event_id TEXT PRIMARY KEY, payload TEXT NOT NULL, reason TEXT NOT NULL)")
+    }
+
+    data class SyncState(val writer: String, val next: Long, val snapshot: String, val revisions: String)
+    fun syncState(): SyncState? = readableDatabase.rawQuery("SELECT writer,next_seq,snapshot,revisions FROM sync_state WHERE id=1", null).use {
+        if (it.moveToFirst()) SyncState(it.getString(0), it.getLong(1), it.getString(2), it.getString(3)) else null
+    }
+    // Called only after explicit initial reconciliation. Never synthesize fresh timestamps for existing data.
+    fun initSyncState(snapshot: String, revisions: String) {
+        writableDatabase.insertOrThrow("sync_state", null, ContentValues().apply {
+            put("id", 1); put("writer", java.util.UUID.randomUUID().toString()); put("next_seq", 1L)
+            put("snapshot", snapshot); put("revisions", revisions)
+        })
+    }
+    private fun writeSyncState(snapshot: String, revisions: String, next: Long) {
+        check(writableDatabase.update("sync_state", ContentValues().apply {
+            put("snapshot", snapshot); put("revisions", revisions); put("next_seq", next)
+        }, "id=1", null) == 1)
+    }
+    fun commitSyncCheckpoint(previous: SyncState, snapshot: String, revisions: String, events: List<String>) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            check(syncState() == previous)
+            events.forEachIndexed { index, event ->
+                db.insertOrThrow("sync_outbox", null, ContentValues().apply {
+                    put("seq", previous.next + index); put("event", event)
+                })
+            }
+            writeSyncState(snapshot, revisions, previous.next + events.size)
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+    fun pendingSyncEvents(): List<String> = readableDatabase.rawQuery("SELECT event FROM sync_outbox WHERE uploaded=0 ORDER BY seq", null).use {
+        buildList { while (it.moveToNext()) add(it.getString(0)) }
+    }
+    fun ackSyncEvent(seq: Long, exactEvent: String) {
+        check(writableDatabase.update("sync_outbox", ContentValues().apply { put("uploaded", 1) },
+            "seq=? AND event=?", arrayOf(seq.toString(), exactEvent)) == 1)
+    }
+    fun syncInbox(id: String): String? = readableDatabase.rawQuery("SELECT payload FROM sync_inbox WHERE event_id=?", arrayOf(id)).use {
+        if (it.moveToFirst()) it.getString(0) else null
+    }
+    fun syncConflict(id: String, event: String, reason: String) {
+        writableDatabase.insertWithOnConflict("sync_conflict", null, ContentValues().apply {
+            put("event_id", id); put("payload", event); put("reason", reason)
+        }, SQLiteDatabase.CONFLICT_IGNORE)
+    }
+    fun syncLocalGroupUrl(uuid: String): String? = readableDatabase.rawQuery("SELECT local_url FROM sync_group_identity WHERE uuid=?", arrayOf(uuid)).use {
+        if (it.moveToFirst()) it.getString(0) else null
+    }
+
+    // Common DB commit is replayable from merge_journal; finish aliases, revision, inbox together.
+    fun finishSyncStructure(eventId: String, event: String, snapshot: String, revisions: String,
+        groups: Map<Long, Map<String, String>>, retired: List<Long>) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val state = checkNotNull(syncState())
+            groups.forEach { (id, names) -> replaceAliases(id, names) }
+            retired.filter { it !in groups }.forEach { db.delete("group_alias", "group_id=?", arrayOf(it.toString())) }
+            db.insertOrThrow("sync_inbox", null, ContentValues().apply { put("event_id", eventId); put("payload", event) })
+            writeSyncState(snapshot, revisions, state.next)
+            clearMerge()
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
     }
 
     private fun createDetailTable(db: SQLiteDatabase) {
@@ -309,6 +382,7 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
         if (oldVersion < 8) createMergeJournal(db)
         if (oldVersion < 9) createGroupAliases(db)
         if (oldVersion < 10) createSyncIds(db)
+        if (oldVersion < 11) createSyncJournal(db)
     }
 
     fun allTags(): List<AtoonStoredTag> = readableDatabase.rawQuery("SELECT namespace,name,display_name,search_value,last_seen FROM tag ORDER BY name COLLATE NOCASE,namespace", null).use { cursor ->

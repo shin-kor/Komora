@@ -80,6 +80,76 @@ internal object AtoonUserData {
         AtoonMergeService.recover(db)
         AtoonSyncSnapshot.capture(context, db)
     } }
+    // These entry points remain dormant until the user explicitly connects and reconciles a namespace.
+    suspend fun syncInitializeJournal(context: Context, reconciledSnapshot: String, revisions: String) =
+        withContext(Dispatchers.IO) { lock.withLock {
+            val db = AtoonRepository.get(context).db
+            AtoonMergeService.recover(db)
+            val current = AtoonSyncJournal.parse(AtoonSyncSnapshot.capture(context, db).toString())
+            AtoonSyncJournal.ready(current)
+            require(current == AtoonSyncJournal.parse(reconciledSnapshot)) { "최초 통합 이후 서재가 변경되었습니다." }
+            db.initSyncState(current.toString(), AtoonSyncJournal.parse(revisions).toString())
+        } }
+
+    private suspend fun checkpoint(context: Context, db: AtoonDatabase): AtoonDatabase.SyncState {
+        val state = checkNotNull(db.syncState()) { "최초 동기화 통합이 필요합니다." }
+        val j = AtoonSyncJournal
+        val current = j.parse(AtoonSyncSnapshot.capture(context, db).toString())
+        val diff = j.diff(j.parse(state.snapshot), current)
+        var revisions = j.parse(state.revisions)
+        val outgoing = mutableListOf<String>()
+        val at = java.time.Instant.now().toString()
+        for ((structure, changes) in listOf(false to diff.data, true to diff.structure)) {
+            if (changes.isEmpty()) continue
+            val event = j.event(state.writer, state.next + outgoing.size, at, structure, changes, revisions)
+            revisions = j.updateRevisions(revisions, event)
+            outgoing.add(event.toString())
+        }
+        db.commitSyncCheckpoint(state, current.toString(), revisions.toString(), outgoing)
+        return checkNotNull(db.syncState())
+    }
+
+    suspend fun syncCheckpoint(context: Context): List<String> = withContext(Dispatchers.IO) { lock.withLock {
+        val db = AtoonRepository.get(context).db
+        AtoonMergeService.recover(db)
+        checkpoint(context, db)
+        db.pendingSyncEvents()
+    } }
+
+    suspend fun syncAcknowledge(context: Context, seq: Long, exactEvent: String) = withContext(Dispatchers.IO) { lock.withLock {
+        AtoonRepository.get(context).db.ackSyncEvent(seq, exactEvent)
+    } }
+
+    // Transport must validate batch namespace, schema and writer stream ordering before invoking this.
+    suspend fun syncApplyStructure(context: Context, payload: String): String = withContext(Dispatchers.IO) { lock.withLock {
+        val db = AtoonRepository.get(context).db
+        AtoonMergeService.recover(db)
+        val j = AtoonSyncJournal
+        val event = j.parse(payload)
+        val id = j.str(event, "eventId")
+        val writer = j.uuid(id.substringBefore(':'))
+        val seq = j.str(event, "seq").toLong()
+        require(seq > 0 && id == "$writer:$seq")
+        java.time.Instant.parse(j.str(event, "at"))
+        db.syncInbox(id)?.let {
+            require(j.parse(it) == event) { "동일 이벤트 ID의 내용이 다릅니다." }
+            return@withLock "duplicate"
+        }
+        val state = checkpoint(context, db)
+        require(writer != state.writer) { "자체 이벤트는 수신 적용 대상이 아닙니다." }
+        val current = j.parse(state.snapshot)
+        val revisions = j.parse(state.revisions)
+        val target = try { j.planStructure(current, event, revisions) }
+        catch (e: IllegalArgumentException) {
+            db.syncConflict(id, event.toString(), e.message ?: "invalid or conflicting structure")
+            return@withLock "conflict"
+        }
+        AtoonSyncStructure.apply(db, current, target, event, j.updateRevisions(revisions, event))
+        works.value = db.userData()
+        mangaWorks.value = AtoonLibraryRepository.workStats(db)
+        "applied"
+    } }
+
     // These primitive adapters are called only after the sync engine validates an event.
     // Structural editing of groups and inbox/revision commit is deliberately separate.
     suspend fun syncSetStandaloneMembership(context: Context, comic: AtoonComic, favorite: Boolean): Boolean =
@@ -125,7 +195,7 @@ internal object AtoonUserData {
         AtoonMergeService.recover(db)
         val repo = Injekt.get<MangaRepository>()
         val candidates = if (key.startsWith("group:")) {
-            repo.getFavorites().filter(AtoonLibraryRepository::isGroup)
+            repo.getAll().filter(AtoonLibraryRepository::isGroup)
                 .filter { "group:" + AtoonSyncSnapshot.groupId(it.url, db) == key }
         } else {
             require(key.matches(Regex("(work|chapter):atoon:[1-9][0-9]*")))

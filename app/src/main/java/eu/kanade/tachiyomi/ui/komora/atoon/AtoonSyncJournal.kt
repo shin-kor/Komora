@@ -1,0 +1,124 @@
+package eu.kanade.tachiyomi.ui.komora.atoon
+
+import kotlinx.serialization.json.*
+import java.util.UUID
+
+/** Pure v1 change planning. It deliberately does not access Drive or local manga IDs. */
+internal object AtoonSyncJournal {
+    val entities = listOf("original", "standalone", "rating", "preference", "membership", "group")
+    private val originalKey = Regex("atoon:[1-9][0-9]*")
+    fun objectOf(vararg pairs: Pair<String, JsonElement>) = JsonObject(mapOf(*pairs))
+    fun text(value: String) = JsonPrimitive(value)
+    fun section(snapshot: JsonObject, key: String) = snapshot[key]?.jsonObject ?: JsonObject(emptyMap())
+    fun str(o: JsonObject, key: String) = o.getValue(key).jsonPrimitive.content
+    fun uuid(s: String): String = UUID.fromString(s).also { require(it.version() == 4 && it.toString() == s) }.toString()
+    fun parse(raw: String) = Json.parseToJsonElement(raw).jsonObject
+    fun ready(snapshot: JsonObject) {
+        require(snapshot["schemaVersion"] == JsonPrimitive(1))
+        require(snapshot["pending"]?.jsonArray?.isEmpty() == true) { "동기화에 필요한 원본 정보가 부족합니다." }
+        validateStructure(snapshot)
+    }
+
+    private fun change(entity: String, key: String, op: String, value: JsonObject? = null) =
+        JsonObject(buildMap {
+            put("entity", text(entity)); put("key", text(key)); put("op", text(op))
+            if (value != null) put("value", value)
+        })
+    fun path(change: JsonObject) = str(change, "entity") + "/" + str(change, "key")
+    fun removed() = objectOf("state" to text("removed"), "groupId" to JsonNull)
+
+    data class Changes(val data: List<JsonObject>, val structure: List<JsonObject>)
+    fun diff(before: JsonObject, after: JsonObject): Changes {
+        ready(before); ready(after)
+        val data = mutableListOf<JsonObject>(); val structure = mutableListOf<JsonObject>()
+        for (entity in entities) {
+            val old = section(before, entity); val fresh = section(after, entity)
+            for (key in (old.keys + fresh.keys).sorted()) {
+                val a = old[key]?.jsonObject; val b = fresh[key]?.jsonObject
+                if (a == b) continue
+                when (entity) {
+                    "original", "standalone" -> if (b != null) {
+                        val fields = JsonObject(b.filter { (field, value) -> a?.get(field) != value })
+                        // Absent metadata is unknown, not an instruction to erase it.
+                        if (fields.isNotEmpty() && !(entity == "standalone" && a == null && fields.values.all { it == JsonNull }))
+                            data += change(entity, key, if (entity == "original" && a == null) "put" else "patch", fields)
+                    }
+                    "rating" -> data += change(entity, key, "put", b ?: objectOf("value" to JsonNull))
+                    "preference" -> data += change(entity, key, if (b == null) "delete" else "put", b)
+                    "membership" -> if (b != null || a != removed()) structure += change(entity, key, "put", b ?: removed())
+                    "group" -> structure += change(entity, key, if (b == null) "delete" else "put", b)
+                }
+            }
+        }
+        return Changes(data, structure)
+    }
+
+    fun validateStructure(snapshot: JsonObject) {
+        val groups = section(snapshot, "group"); val memberships = section(snapshot, "membership")
+        val owners = mutableMapOf<String, String>()
+        groups.forEach { (id, value) ->
+            uuid(id)
+            val group = value.jsonObject
+            require(group.keys == setOf("title", "representative", "members") && str(group, "title").isNotBlank())
+            val members = group.getValue("members").jsonArray.map {
+                val m = it.jsonObject
+                require(m.keys == setOf("originalId", "alias"))
+                require(m["alias"] == JsonNull || (m["alias"] as? JsonPrimitive)?.isString == true)
+                str(m, "originalId").also { oid -> require(originalKey.matches(oid)) }
+            }
+            require(members.size >= 2 && members.distinct().size == members.size && str(group, "representative") in members)
+            members.forEach { require(owners.put(it, id) == null) { "동일 원본의 그룹이 중복됩니다." } }
+        }
+        memberships.forEach { (id, value) ->
+            require(originalKey.matches(id))
+            val member = value.jsonObject
+            require(member.keys == setOf("state", "groupId"))
+            when (str(member, "state")) {
+                "grouped" -> require(owners[id] != null && member["groupId"] == text(owners.getValue(id)))
+                "standalone", "removed" -> require(owners[id] == null && member["groupId"] == JsonNull)
+                else -> error("Invalid membership state")
+            }
+        }
+        require(owners.keys.all { it in memberships })
+    }
+
+    fun planStructure(current: JsonObject, event: JsonObject, revisions: JsonObject): JsonObject {
+        ready(current)
+        require(str(event, "kind") == "structure")
+        val changes = event.getValue("changes").jsonArray.map { it.jsonObject }
+        val expected = event.getValue("expected").jsonObject
+        val paths = changes.map(::path)
+        require(paths.isNotEmpty() && paths.distinct().size == paths.size && paths.toSet() == expected.keys)
+        require(expected.all { (key, revision) -> revision == (revisions[key] ?: JsonNull) }) { "동시 구조 변경 충돌" }
+        val groups = section(current, "group").toMutableMap()
+        val membership = section(current, "membership").toMutableMap()
+        for (c in changes) {
+            val entity = str(c, "entity"); val key = str(c, "key"); val op = str(c, "op")
+            when (entity) {
+                "group" -> { uuid(key); if (op == "delete") groups.remove(key) else {
+                    require(op == "put"); groups[key] = c.getValue("value").jsonObject
+                } }
+                "membership" -> {
+                    require(originalKey.matches(key) && op == "put")
+                    membership[key] = c.getValue("value").jsonObject
+                }
+                else -> error("Non-structural change")
+            }
+        }
+        val trial = JsonObject(current + mapOf("group" to JsonObject(groups), "membership" to JsonObject(membership)))
+        validateStructure(trial)
+        // Physical removal is represented as absence in a local snapshot; revision retains the tombstone.
+        return JsonObject(trial + ("membership" to JsonObject(membership.filterValues { it != removed() })))
+    }
+
+    fun updateRevisions(revisions: JsonObject, event: JsonObject): JsonObject =
+        JsonObject(revisions + event.getValue("changes").jsonArray.associate { path(it.jsonObject) to event.getValue("eventId") })
+
+    fun event(writer: String, seq: Long, at: String, structure: Boolean, changes: List<JsonObject>, revisions: JsonObject): JsonObject {
+        uuid(writer); require(seq > 0 && changes.isNotEmpty())
+        return objectOf("seq" to JsonPrimitive(seq), "eventId" to text("$writer:$seq"), "at" to text(at),
+            "kind" to text(if (structure) "structure" else "data"),
+            "expected" to JsonObject(if (structure) changes.associate { path(it) to (revisions[path(it)] ?: JsonNull) } else emptyMap()),
+            "changes" to JsonArray(changes))
+    }
+}

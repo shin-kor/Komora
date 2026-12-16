@@ -119,13 +119,18 @@ internal object AtoonSyncSnapshot {
                         .put("representative", originals[index]).put("members", members))
                 }
                 val legacy = manga.url.removePrefix(AtoonLibraryRepository.GROUP_PREFIX).removePrefix("legacy-").toLongOrNull()
-                putRating("group:$groupKey", mangaUsers[manga.id]?.rating ?: legacy?.let { mangaUsers[it]?.rating })
+                putRating("group:$groupKey", if (manga.id in mangaUsers) mangaUsers[manga.id]?.rating else legacy?.let { mangaUsers[it]?.rating })
             }
         }
         // Keep non-null ratings for removed originals as well, without reviving membership.
         for ((url, user) in chapterUsers) originalId(url)?.let { putRating("chapter:$it", user.rating) }
         for (manga in mangaRepo.getMangaBySourceId(AtoonSource.ID)) {
             originalId(manga.url)?.let { putRating("work:$it", mangaUsers[manga.id]?.rating) }
+        }
+        // Group ratings remain addressable after group removal (membership is not revived).
+        for (manga in mangaRepo.getAll().filter(AtoonLibraryRepository::isGroup)) {
+            val id = groupId(manga.url, db)
+            if (manga.id in mangaUsers) putRating("group:$id", mangaUsers[manga.id]?.rating)
         }
         db.preferences().forEach { p ->
             val key = preferenceKey(p.kind, p.name)
