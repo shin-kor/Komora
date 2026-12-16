@@ -92,7 +92,13 @@ internal class AtoonDriveProbeScreen : Screen() {
             scope.launch {
                 var clearing = false
                 try {
-                    message = AtoonDriveProbe(access).test(id)
+                    // KMK -->
+                    val fixturePrefs = context.getSharedPreferences("atoon-sync-fixture-v1", Context.MODE_PRIVATE)
+                    val writer = fixturePrefs.getString("writer", null) ?: java.util.UUID.randomUUID().toString().also {
+                        check(fixturePrefs.edit().putString("writer", it).commit())
+                    }
+                    message = AtoonDriveProbe(access).test(id, writer)
+                    // KMK <--
                     prefs.edit().putString("folder", id).apply()
                 } catch (e: CancellationException) {
                     throw e

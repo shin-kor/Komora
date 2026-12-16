@@ -76,14 +76,17 @@ internal class AtoonDriveProbe(private val token: String) {
     }
 
     private fun checkFolder(folder: String) {
-        val value = api("/drive/v3/files/${id(folder)}", mapOf("fields" to "id,name,description,mimeType,trashed"))
+        // KMK -->
+        val value = api("/drive/v3/files/${id(folder)}", mapOf("fields" to "id,name,description,mimeType,trashed,ownedByMe"))
         require(value["name"] == JsonPrimitive(FOLDER_NAME) && value["description"] == JsonPrimitive(MARKER) &&
-            value["mimeType"] == JsonPrimitive("application/vnd.google-apps.folder") && value["trashed"] == JsonPrimitive(false)) {
+            value["mimeType"] == JsonPrimitive("application/vnd.google-apps.folder") && value["trashed"] == JsonPrimitive(false) && value["ownedByMe"] == JsonPrimitive(true)) {
             "AToon 전용 연결 테스트 폴더가 아닙니다."
         }
+        // KMK <--
     }
 
-    suspend fun test(folder: String): String = withContext(Dispatchers.IO) {
+    // KMK -->
+    suspend fun test(folder: String, fixtureWriter: String): String = withContext(Dispatchers.IO) {
         checkFolder(folder)
         val nonce = UUID.randomUUID().toString()
         val name = name("atko", nonce)
@@ -116,6 +119,66 @@ internal class AtoonDriveProbe(private val token: String) {
             page = result["nextPageToken"]?.jsonPrimitive?.content
         } while (!page.isNullOrEmpty())
         "ATKO 업로드 및 자체 읽기 성공. ATPC 검증 파일 ${peers}개 확인." +
-            if (peers == 0) " PC에서 먼저 테스트 후 다시 실행하세요." else " PC → 모바일 읽기 확인."
+            (if (peers == 0) " PC에서 먼저 테스트 후 다시 실행하세요." else " PC → 모바일 읽기 확인.") + "\n" + testJournalFixture(folder, fixtureWriter)
     }
+    // KMK <--
+
+    // KMK -->
+    private fun testJournalFixture(folder: String, writer: String): String {
+        val fixture = AtoonSyncFixture
+        require(fixture.writer(writer))
+        val namespace = fixture.namespace(folder)
+        val ownName = fixture.name(namespace, "atko", writer)
+        val prefix = "atoon-fixture-v1-$namespace-"
+        val seen = mutableMapOf<String, String>()
+        var page: String? = null
+        var pages = 0
+        var duplicates = 0
+        do {
+            require(++pages <= 20) { "Fixture listing limit exceeded" }
+            val query = mutableMapOf(
+                "q" to "'${id(folder)}' in parents and trashed = false and name contains '$prefix'",
+                "pageSize" to "100",
+                "fields" to "nextPageToken,incompleteSearch,files(id,name,size,mimeType)",
+            )
+            page?.let { query["pageToken"] = it }
+            val result = api("/drive/v3/files", query)
+            require(result["incompleteSearch"] != JsonPrimitive(true)) { "Fixture listing incomplete" }
+            for (entry in result.getValue("files").jsonArray) {
+                val file = entry.jsonObject
+                val name = file.getValue("name").jsonPrimitive.content
+                if (!name.startsWith(prefix)) continue
+                val size = file["size"]?.jsonPrimitive?.content?.toLongOrNull()
+                require(file["mimeType"] == JsonPrimitive("application/json") && size != null && size in 1L..4096L) {
+                    "Fixture size or type invalid"
+                }
+                val value = api("/drive/v3/files/${id(file.getValue("id").jsonPrimitive.content)}", mapOf("alt" to "media"))
+                require(fixture.valid(namespace, name, value)) { "Fixture payload conflict or invalid sequence" }
+                val remoteWriter = value.getValue("writerId").jsonPrimitive.content
+                val previous = seen.put(remoteWriter, name)
+                if (previous != null) {
+                    require(previous == name) { "Fixture writer collision" }
+                    duplicates++
+                }
+            }
+            page = result["nextPageToken"]?.jsonPrimitive?.content
+        } while (!page.isNullOrEmpty())
+        require(seen[writer] == null || seen[writer] == ownName) { "Fixture writer collision" }
+        val reused = writer in seen
+        if (!reused) {
+            val meta = JsonObject(mapOf(
+                "name" to JsonPrimitive(ownName),
+                "parents" to kotlinx.serialization.json.JsonArray(listOf(JsonPrimitive(id(folder)))),
+                "mimeType" to JsonPrimitive("application/json"),
+            ))
+            val multipart = MultipartBody.Builder().setType("multipart/related".toMediaType())
+                .addPart(json(meta)).addPart(json(fixture.batch(namespace, "atko", writer))).build()
+            val uploaded = api("/upload/drive/v3/files", mapOf("uploadType" to "multipart", "fields" to "id"), multipart)
+            val own = api("/drive/v3/files/${id(uploaded.getValue("id").jsonPrimitive.content)}", mapOf("alt" to "media"))
+            check(fixture.valid(namespace, ownName, own)) { "Fixture upload verification failed" }
+        }
+        val peers = seen.values.count { it.startsWith(prefix + "atpc-") }
+        return "F-1 fixture: ${if (reused) "reused" else "uploaded"}, ATPC=$peers, duplicate=$duplicates"
+    }
+    // KMK <--
 }
