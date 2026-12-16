@@ -1,0 +1,113 @@
+# ATKO · ATPC 개발 인수인계
+
+기준일: 2026-12-17 (KST). 이 문서는 두 앱의 연계 개발을 재개하기 위한 상태 스냅샷이다. **소스 기준으로 다시 분석하고 진행하되, 미검증 기능을 완료했다고 판단하지 않는다.**
+
+## 1. 저장소 및 빌드
+
+| 구분 | 저장소 / 실제 개발 브랜치 | 기능 기준 커밋 | 마지막 확인된 빌드 |
+|---|---|---|---|
+| ATPC (AToon-PC, Windows WPF .NET 8) | [shin-kor/AToon-PC](https://github.com/shin-kor/AToon-PC/tree/main) / main | dc08ae8457d2ddbaca726448b43dcd848ed6a476 | [#49 성공](https://github.com/shin-kor/AToon-PC/actions/runs/49858724874) |
+| ATKO (Komora Android 내 Atoon 전용 기능) | [shin-kor/Komora](https://github.com/shin-kor/Komora/tree/komora-dev) / **komora-dev** | 09a5895d26e0a420906dd7cb49a5c2bfc27e7db7 | [#188 성공](https://github.com/shin-kor/Komora/actions/runs/49858718405) |
+
+- Komora의 master는 개발 대상이 아니다. 기존 Komikku 백업 Google Drive 기능과 Atoon 전용 동기화를 혼동하지 않는다.
+- 배포: PC [EXE artifact](https://github.com/shin-kor/AToon-PC/actions/runs/49858724874/artifacts/17028296241), Android [arm64 APK artifact](https://github.com/shin-kor/Komora/actions/runs/49858718405/artifacts/17029701210). GitHub 로그인 필요, 보존 기간 만료 가능. 이 링크는 기능 기준 빌드이며 문서 커밋과 무관하다.
+- 양쪽 빌드 성공은 CI 기준. E-2 실제 재시작/갱신 검증 결과는 아직 사용자에게서 확인받지 못했다.
+
+## 2. 목표 및 사용자 확정 요구사항
+
+ATKO 서재와 ATPC 다운로드 목록을 양방향 동기화한다. 각 앱의 DB가 각자의 주 저장소이며, 전용 서버를 운영하지 않고 개인 Google Drive에 JSON만 교환한다.
+
+- ATKO → ATPC: 다운로드 없이 작품/회차 목록 등록. 원본 ID로 제목/썸네일/태그 등 최소 정보를 표현하고, 사용자 요청 시 HDown2로 다운로드하여 WebP + ZIP 저장.
+- ATPC → ATKO: 다운로드한 신규 작품은 ATKO 서재에 미다운로드 상태로 등록. 자동 이미지 다운로드하지 않는다.
+- 양방향 공유: 원본 ID 및 메타데이터, 사용자 작품명·회차명·회차 순서·대표 회차, 병합·분리, 별점, 선호 작가/태그와 색상.
+- 독립 관리: 열람 횟수, 읽기 진행 상태, 이미지/ZIP/캐시, 다운로드 유무, 파일 시스템 경로, 기기 설정.
+- 목록 삭제는 양쪽에서 제거하지만 실제 파일을 보존한다. ATPC 로컬 파일만 삭제하면 해당 회차만 미다운로드 전환, ATKO 서재 유지. 보존된 ZIP 스캔으로 삭제 목록이 부활하지 않도록 한다.
+- 최초 통합은 ATKO 기존 서재 + 원본 ID가 확인되는 신규 ATPC 작품. 과거 ZIP의 대량 등록/추측 매핑은 제외.
+- ATPC 단일 목록 통합 표시 및 다운로드 상태 필터. 병합 작품은 미다운로드 전체/개별 회차 다운로드.
+- 동기화 실행: 앱 시작 및 변경 시 자동, 수동 버튼 병행. 일반 필드는 최신 변경, 구조(병합/분리) 충돌은 사용자 확인.
+- 외부에서 같은 개인 Drive에 접근 가능해야 한다. 사용자 제한/서비스 공개 운영 정책은 **보류**. OAuth Production이 모든 Drive 데이터의 공개 공유를 뜻하지 않는다.
+
+## 3. 단계별 진행상황
+
+| 단계 | 상태 | 상세 |
+|---|---|---|
+| A 설계 | 설계 및 예시 완료 | 공통 ID/JSON, 충돌·파일 보존 정책. E-1에서 실제 Drive 테스트 성공 |
+| B ATPC 내부 모델 정비 | 구현 완료(기존 CI/사용자 검증 기반) | 원본과 파일 분리, 원본 ID/메타데이터, 파일 없는 회차, 다운로드 상태/삭제 정책 |
+| C ATPC 저장소/메타데이터/UI | 구현 반영 | 실경로 Root 및 가상 하위 폴더, Main 1개, 별점·선호, 그룹/커스텀, 페이징/성능/UI |
+| D ATKO 내부 연계 준비 | 구현 반영, 통합 검증 대기 | 로컬 snapshot·journal·outbox·구조 적용 및 복구 기반. 실제 Drive transport 미연결 |
+| E-1 Drive 연결 검증 | 사용자 성공 확인 | ATPC·ATKO 같은 테스트 폴더에 임의 JSON 작성/상대 파일 읽기 |
+| E-2 인증 지속 | 양쪽 구현 및 빌드 성공 | 재실행 인증 유지·자동 갱신·기기별 연결 해제. **실기기 재실행 테스트 결과 대기** |
+| F 실제 서재 동기화 | **미완료** | 최초 통합, 안전한 전송/수신 적용·중복 방지, 충돌 UI, 자동/수동 동기화 |
+
+### ATPC 기존 UI/저장소 요구사항 (유지)
+
+- Root는 실제 파일시스템 경로가 있는 저장소. Root 추가 때 경로 입력, 아래에는 가상폴더. 전체작품/미분류 전역 Root 제거. Main은 반드시 한 개, 동기화 대상은 Main의 원본 ID가 있는 관리 작품만.
+- 여러 일반 자료 ZIP은 별도 Root에서 관리. 경로 예시는 D:\Desktop\새 폴더1 / 새 폴더2. 기존 파일 자동 이전 금지.
+- 1페이지 1000개, 이전·페이지 번호·다음. 2500개 이상 폴더 전환/초기 시작 로딩 표시, 백그라운드 목록 조회·썸네일 캐시.
+- 목록 태그 숨김, 별점은 별 모양 개수 표시, 등록순/별점순/읽은 횟수/작품명/랜덤, 오름·내림, 안정적 랜덤 페이지. 섬네일 확대 범위 및 상단 컴팩트 정렬.
+- 헤더 저장소 설정 제거, 일괄 다운로드/새로고침 등 저장소 쪽, 뷰어 설정 라이브러리 하단. 정보 수정·그룹 관리 등은 상세에서 접근. 별점 UI 버튼 테두리 개선.
+- HDown2는 작품 URL 기반 목록 수집/다운로드 모듈. WebP 원본 우선, 필요한 경우 포맷 변환, ZIP 최종 저장. 기존 503 대응 및 도메인 설정 유지. 정상 작동하는 다운로드 방식을 불필요하게 교체하지 않는다.
+- 과거 성능 비교(사용자 기록, 같은 콘텐츠): HD1 108초 / HD2 50초 / 기존 다운로더 17초. AVIF→WebP 변환이 주된 병목이었으며 원본 WebP 선택으로 개선. 다운로드 성능의 추가 실측은 별도 진행.
+
+### ATKO 기존 기능 (유지)
+
+Atoon 전용 서재/최신/인기, 원본/회차 메타데이터·작품 병합/분리·커스텀 제목 및 회차 별칭·대표·순서, 별점/열람 횟수, 선호 태그/작가·색상, 썸네일 및 미리보기 캐시, 원본 상세/뷰어. 일반 Komora 서재 및 다른 Vendor에 동기화 작업이 영향을 주지 않도록 분리한다.
+
+## 4. 소스 진입점
+
+ATPC (저장소 루트):
+- LibraryStore.cs: SQLite 스키마/마이그레이션. chapter.file_id nullable, chapter_origin, chapter_storage, storage_folder, work_sync_group, work_title_override, detached_archive, user_preference. OriginalInfo/SyncWork/SyncRating, Originals(), RegisterOriginal(), SyncWorks(), ApplySyncGroup(), SetOriginalCustom(), SyncRatings(), SetSyncRating(). Main 포함 여부와 삭제/파일 보존 테스트 확인.
+- MainWindow.xaml / MainWindow.xaml.cs: 저장소/작품 목록/상세, 로딩·1000개 페이징, Drive 연결 테스트(OpenDriveTest), startup smoke test.
+- HDown2Provider.cs / DownloadEngine.cs / DownloadWindow.cs / ArchiveMetadata.cs: 원본 ID/이미지 목록, WebP+ZIP 다운로드, metadata 기록. ThumbnailCache.cs/CoverTile.cs: 표지 캐시·목록 렌더.
+- DriveProbe.cs: 제한된 테스트 폴더 검증/JSON 송수신, Desktop OAuth PKCE loopback, offline refresh.
+- DriveCredentials.cs: DPAPI CurrentUser 보안 파일 저장/복원/삭제. AToon-PC.csproj: ProtectedData 의존성. 현재 실제 서재 동기화 전송 엔진과 PC durable outbox/inbox는 별도 구현/검증 필요.
+
+ATKO (app/src/main/java/eu/kanade/tachiyomi/ui/komora/atoon/):
+- AtoonDatabase.kt: 캐시/사용자 DB, sync_group_identity, sync_state, sync_outbox, sync_inbox, sync_conflict, 복구 journal. 기존 데이터 보호.
+- AtoonLibraryRepository.kt / AtoonMergeService.kt / AtoonUserData.kt: 서재 조회 및 구조 변경, 그룹 복구, 사용자 값 변경. mutex 및 기존 merge journal 존중.
+- AtoonSyncSnapshot.kt: 공통 snapshot 및 ID/그룹 매핑.
+- AtoonSyncJournal.kt: diff, expected revisions, 구조 검증, 이벤트 생성.
+- AtoonSyncStructure.kt: 구조 적용 및 복구.
+- AtoonUserData.kt: syncSnapshot / syncInitializeJournal / syncCheckpoint / syncAcknowledge / syncApplyStructure / syncSetStandaloneMembership / syncSetRating / syncSetPreference. 개별 메서드 존재와 완전한 전체 transport는 구분한다.
+- AtoonDriveProbe.kt / AtoonDriveProbeScreen.kt / AtoonSettingsScreen.kt: E-1/E-2 테스트 UI 및 OAuth. 단순 probe를 실제 서재 전송 엔진으로 착각하지 않는다.
+- app/src/test/java/eu/kanade/tachiyomi/ui/komora/atoon/의 AtoonSyncJournalTest.kt / AtoonDriveProbeTest.kt 참고.
+
+## 5. E-2 인증 정책 및 설치 후 테스트
+
+- 같은 Google Cloud 프로젝트의 Desktop / Android OAuth 클라이언트 각각 사용. Drive API 사용, OAuth Production 전환은 사용자가 이미 수행.
+- Desktop JSON 콘솔: https://console.cloud.google.com/auth/clients. Android는 등록된 앱 ID와 설치 서명 설정에 맞는 OAuth 클라이언트 사용. APK에 desktop OAuth JSON/secret 삽입 금지.
+- ATPC: PKCE + loopback, access_type=offline, prompt=consent select_account. refresh token + client 정보만 DPAPI CurrentUser로 암호화해 %LOCALAPPDATA%/AToon-PC/drive-auth-v1.bin 저장. 테스트마다 액세스 토큰 갱신. invalid_grant면 저장 인증 해제; 일시적 네트워크 오류는 기존 저장 정보 유지.
+- ATKO: Google Play services AuthorizationClient의 authorize 재호출. 앱은 OAuth 토큰 자체를 디스크에 저장하지 않고 연결 opt-in과 가능한 계정 선택 정보만 저장. 별도 자동 재동의 팝업 대신 필요 시 Google 계정 인증 버튼. HTTP 401 시 캐시 토큰 삭제를 시도하고 사용자 재시도 안내; 업로드가 이미 수행됐을 가능성이 있어 자동 재전송 금지. 계정 식별 정보가 SDK 응답에서 없는 경우도 있으므로 실제 동기화 namespace/계정 결속 검증은 F에서 강화한다.
+- 기기별 연결 해제는 로컬 설정 제거이며 Google 계정 전체 권한 철회가 아니다. refresh token 영구 유효 보장 없음. OAuth 토큰/JSON 비밀/실제 개인 Drive ID를 저장소·문서·로그에 기록하지 않는다.
+- 테스트 폴더 이름 AToon-Sync-Test-v1, marker AToon connection test v1, 임의 probe JSON만. 실제 서재 데이터 전송하지 않는다. 기존 테스트 폴더 ID를 양쪽에서 동일하게 입력(모르면 PC에서 새 테스트 폴더 생성 후 ID 복사).
+- **다음 채팅에서 먼저 확인**: PC와 Android 각각 최초 인증·JSON 송수신 테스트 → 완전 종료 → 재실행 → 별도 로그인 없이 테스트 성공 확인 → 실패하면 재인증/로그 확인. 이 결과가 E-2 사용자 승인 게이트다.
+
+## 6. 공유 규격 및 안전 정책
+
+기계 스키마/예시는 [ATPC docs/sync](https://github.com/shin-kor/AToon-PC/tree/main/docs/sync)에 보존한다. Phase A 문서는 당시 설계 초안이라 진행상태 문장은 과거 기준이며 최신 상태는 이 인수인계 문서를 우선한다. 최신 소스와 불일치하면 분석 후 명시적으로 정정.
+
+- 원본 ID는 atoon:<숫자 ID>, 도메인 변경은 동일 데이터셋 확인 시만 허용. 파일명·제목·해시·로컬 PK로 ID 추측 금지.
+- 그룹 UUID, 설치별 writer UUID, writerId:seq 이벤트 ID, schemaVersion=1, namespaceId. writer 단위 불변 JSON 배치 권장. 상대 writer 파일 덮어쓰지 않음, Drive 파일 ID 기준으로 폴더 식별, 테스트 폴더와 운영 namespace 분리.
+- 수신 중복 eventId 무시, payload 불일치 격리, sequence gap 건너뛰지 않음, 미지원 schema/namespace 불일치 적용 금지.
+- 일반 필드별 LWW (UTC + writer/seq 동률 판정), 구조 변경 expected revision으로 충돌 감지. 원본 메타데이터 변경이 목록을 되살리지 않도록 tombstone과 멤버십 분리.
+- 로컬 파일·읽기 상태는 전송하지 않고, 원격 적용 중 같은 변경 outbox 재생성 방지. DB transaction/복구 journal, 연결 실패나 재실행에도 로컬 앱 정상 작동.
+
+## 7. 권장 후속 구현 순서 (F)
+
+1. E-2 사용자 검증 결과 확인. 실패 시 필요한 파일만 수정/빌드.
+2. 양쪽 최신 소스와 스키마 비교, ATPC journal 상태/outbox/inbox/충돌 저장 및 ATKO 일반 data 이벤트 수신 누락 여부 점검. 실제 라이브러리와 분리된 fixture 테스트 우선.
+3. F-1 공유 JSON transport 및 운영 namespace 메타데이터: 같은 계정/폴더 확인, schema/ID/크기/sequence 검증, 배치 upload/ack 및 download/de-dup. 신규 테스트 namespace에서 양쪽의 임의 이벤트를 실제 송수신.
+4. F-2 최초 통합 preview: 기존 ATKO 서재 + Main의 동기화 적격 ATPC 작품, 원본 ID 중복 제거, 병합 충돌 분리 표시, 사용자가 확인한 데이터만 적용. 기존 파일/목록 비파괴, 백업 및 복구 계획.
+5. F-3 일반 정보/멤버십/별점/선호 양방향 적용. 메타데이터만 있는 회차 표시 및 다운로드 연결. 파일 보존 목록 삭제, 로컬 파일 단독 삭제 처리.
+6. F-4 그룹 구조 이벤트 및 명시 충돌 해결 UI. 회차 순서/대표/별칭, 교차 기기 수정, 중단/재시작 복구, 충돌 양쪽 수렴.
+7. F-5 시작/변경 시 자동 동기화, 수동 버튼, 연결 상태·대기·오류/재시도·마지막 동기화 시간. 오프라인 후 복귀, 네트워크 장애, 중복 업로드, 2500개 데이터 성능 검증.
+8. 최종 실사용 전 시나리오 테스트 및 승인. 필요 시 접근 사용자 범위/권한 정책을 별도로 결정.
+
+F의 세부 분할은 다음 구현을 위한 권장 순서이며 사용자 확정 사항은 2장의 요구사항을 기준으로 한다. 현재 실제 데이터 동기화 자동 활성화 금지.
+
+## 8. 개발 진행 방식 (사용자 요청)
+
+- 매 단계 시작 전 최신 실제 브랜치 소스 분석. 기존 검증 코드 우선 활용, 기능 중복/불필요한 리팩토링 금지.
+- 최소 커밋·최소 빌드: 단계별 필요한 파일을 한 커밋으로 묶어 push하고 CI 빌드 요청까지. 사용자가 상태를 직접 확인한 후 다시 요청하므로 빌드 완료까지 반복적으로 기다리거나 폴링하지 않는다.
+- 파일 요청 시 최신 성공 artifact(PC EXE / Android arm64 APK)의 실제 ID를 확인하여 다운로드 링크 제공. 빌드 성공과 실기기 성공을 구분.
+- **새 채팅 시작 문구 예시:** “ATKO-ATPC-HANDOVER.md를 두 저장소의 main / komora-dev에서 확인하고 E-2 테스트 결과에 이어 Phase F를 소스 분석 후 개발·빌드 요청까지 진행해. 최소 커밋/빌드 원칙 유지.”
