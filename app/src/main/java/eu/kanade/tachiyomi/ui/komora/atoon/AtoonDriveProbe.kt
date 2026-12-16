@@ -1,0 +1,118 @@
+package eu.kanade.tachiyomi.ui.komora.atoon
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.ByteArrayOutputStream
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+
+/** Only the explicitly created connection-test folder is writable. No library or image data. */
+internal class AtoonDriveProbe(private val token: String) {
+    companion object {
+        const val SCOPE = "https://www.googleapis.com/auth/drive.file"
+        const val FOLDER_NAME = "AToon-Sync-Test-v1"
+        const val MARKER = "AToon connection test v1"
+        private const val MAX_RESPONSE = 256 * 1024
+        private val jsonType = "application/json".toMediaType()
+        private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+            .callTimeout(45, TimeUnit.SECONDS).build()
+
+        private fun str(value: String) = JsonPrimitive(value)
+        private fun id(value: String): String {
+            require(value.matches(Regex("[A-Za-z0-9_-]{1,200}"))) { "잘못된 Drive ID" }
+            return value
+        }
+        fun name(source: String, nonce: String) = "atoon-probe-$source-$nonce.json"
+        fun payload(source: String, nonce: String) = JsonObject(mapOf(
+            "schemaVersion" to JsonPrimitive(1), "kind" to str("connection-probe"), "source" to str(source), "nonce" to str(nonce),
+        ))
+        fun validProbe(fileName: String, value: JsonObject, source: String): Boolean = runCatching {
+            val nonce = value.getValue("nonce").jsonPrimitive.content
+            val uuid = UUID.fromString(nonce)
+            value.keys == setOf("schemaVersion", "kind", "source", "nonce") &&
+                value == payload(source, nonce) && uuid.toString() == nonce &&
+                fileName == name(source, nonce)
+        }.getOrDefault(false)
+    }
+
+    private fun json(value: JsonObject): RequestBody = value.toString().toRequestBody(jsonType)
+    private fun api(path: String, query: Map<String, String> = emptyMap(), body: RequestBody? = null): JsonObject {
+        val url = ("https://www.googleapis.com" + path).toHttpUrl().newBuilder()
+        query.forEach { (key, value) -> url.addQueryParameter(key, value) }
+        val request = Request.Builder().url(url.build()).header("Authorization", "Bearer $token")
+        if (body != null) request.post(body)
+        http.newCall(request.build()).execute().use { response ->
+            check(response.isSuccessful) { "Google API HTTP ${response.code}. 계정, 권한 및 폴더 ID를 확인하세요." }
+            val data = checkNotNull(response.body)
+            require(data.contentLength() <= MAX_RESPONSE) { "응답 제한 초과" }
+            val output = ByteArrayOutputStream()
+            data.byteStream().use { input ->
+                val buffer = ByteArray(8192)
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    require(output.size() + n <= MAX_RESPONSE) { "응답 제한 초과" }
+                    output.write(buffer, 0, n)
+                }
+            }
+            return Json.parseToJsonElement(output.toString(Charsets.UTF_8.name())).jsonObject
+        }
+    }
+
+    private fun checkFolder(folder: String) {
+        val value = api("/drive/v3/files/${id(folder)}", mapOf("fields" to "id,name,description,mimeType,trashed"))
+        require(value["name"] == JsonPrimitive(FOLDER_NAME) && value["description"] == JsonPrimitive(MARKER) &&
+            value["mimeType"] == JsonPrimitive("application/vnd.google-apps.folder") && value["trashed"] == JsonPrimitive(false)) {
+            "AToon 전용 연결 테스트 폴더가 아닙니다."
+        }
+    }
+
+    suspend fun test(folder: String): String = withContext(Dispatchers.IO) {
+        checkFolder(folder)
+        val nonce = UUID.randomUUID().toString()
+        val name = name("atko", nonce)
+        val meta = JsonObject(mapOf("name" to JsonPrimitive(name),
+            "parents" to kotlinx.serialization.json.JsonArray(listOf(JsonPrimitive(id(folder)))),
+            "mimeType" to JsonPrimitive("application/json")))
+        val multipart = MultipartBody.Builder().setType("multipart/related".toMediaType())
+            .addPart(json(meta)).addPart(json(payload("atko", nonce))).build()
+        val uploaded = api("/upload/drive/v3/files", mapOf("uploadType" to "multipart", "fields" to "id"), multipart)
+        val own = api("/drive/v3/files/${id(uploaded.getValue("id").jsonPrimitive.content)}", mapOf("alt" to "media"))
+        check(validProbe(name, own, "atko")) { "자체 JSON 검증 실패" }
+        var page: String? = null
+        var pages = 0
+        var peers = 0
+        do {
+            require(++pages <= 20) { "테스트 폴더 파일 수 제한 초과" }
+            val query = mutableMapOf("q" to "'${id(folder)}' in parents and trashed = false and name contains 'atoon-probe-atpc-'",
+                "pageSize" to "100", "fields" to "nextPageToken,files(id,name,size,mimeType)")
+            page?.let { query["pageToken"] = it }
+            val result = api("/drive/v3/files", query)
+            for (entry in result.getValue("files").jsonArray) {
+                val file = entry.jsonObject
+                val otherName = file.getValue("name").jsonPrimitive.content
+                val size = file["size"]?.jsonPrimitive?.content?.toLongOrNull() ?: continue
+                if (!otherName.matches(Regex("atoon-probe-atpc-[0-9a-f-]{36}\\.json")) ||
+                    file["mimeType"] != JsonPrimitive("application/json") || size > 4096) continue
+                val other = api("/drive/v3/files/${id(file.getValue("id").jsonPrimitive.content)}", mapOf("alt" to "media"))
+                if (validProbe(otherName, other, "atpc")) peers++
+            }
+            page = result["nextPageToken"]?.jsonPrimitive?.content
+        } while (!page.isNullOrEmpty())
+        "ATKO 업로드 및 자체 읽기 성공. ATPC 검증 파일 ${peers}개 확인." +
+            if (peers == 0) " PC에서 먼저 테스트 후 다시 실행하세요." else " PC → 모바일 읽기 확인."
+    }
+}

@@ -246,6 +246,7 @@ dependencies {
 
     implementation(platform(kotlinx.coroutines.bom))
     implementation(kotlinx.bundles.coroutines)
+    implementation("com.google.android.gms:play-services-auth:21.6.0")
 
     // AndroidX libraries
     implementation(androidx.annotation)
@@ -368,3 +369,4 @@ buildscript {
         classpath(kotlinx.gradle)
     }
 }
+

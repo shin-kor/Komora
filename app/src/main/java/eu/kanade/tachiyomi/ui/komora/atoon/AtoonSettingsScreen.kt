@@ -1,5 +1,7 @@
 package eu.kanade.tachiyomi.ui.komora.atoon
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -38,7 +40,7 @@ internal class AtoonSettingsScreen : Screen() {
 
         Scaffold(topBar = { AppBar(title = "Atoon 설정", navigateUp = { navigator.pop() }) }) { padding ->
             Column(
-                modifier = Modifier.padding(padding).padding(16.dp),
+                modifier = Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text("사이트 설정", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
@@ -82,6 +84,7 @@ internal class AtoonSettingsScreen : Screen() {
                 TextButton(onClick = { navigator.push(AtoonPreferencesScreen("artist")) }) { Text("선호 작가 관리") }
                 TextButton(onClick = { navigator.push(AtoonPreferencesScreen("tag")) }) { Text("선호 태그 관리") }
                 TextButton(onClick = { navigator.push(AtoonTagDatabaseScreen()) }) { Text("수집된 전체 태그") }
+                TextButton(onClick = { navigator.push(AtoonDriveProbeScreen()) }) { Text("Google Drive 연결 테스트") }
                 Text("저장 공간", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
                 ListItem(
                     headlineContent = { Text("이미지 캐시 관리") },
@@ -92,3 +95,4 @@ internal class AtoonSettingsScreen : Screen() {
         }
     }
 }
+
