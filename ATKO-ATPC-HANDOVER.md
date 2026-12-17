@@ -137,3 +137,14 @@ F의 세부 분할은 다음 구현을 위한 권장 순서이며 사용자 확�
 - ATPC: SQLite 단일 트랜잭션으로 누락 원본, 단편 사용자 이름, 완전히 신규인 그룹의 순서/대표/별칭, 새 원본의 별점 및 누락 선호를 MAIN에 반영. 기존 원본 및 별점은 덮어쓰지 않으며 보존 ZIP은 재등록하지 않는다. 제목/작가/태그/페이지 수/미보유 표시/원격 표지 URL은 기존 목록과 캐시 사용. 표지 원격 조회 실패 시 기본 상태. 실제 다운로드는 별도 기존 HDown2 사용.
 - ATKO: 누락 단편 원본과 별점/누락 선호를 기존 안전한 로컬 어댑터로 적용. 현 단계 PC에서 넘어오는 병합 구조 및 사용자 지정 제목/회차명은 적용 전 명시적 중단. 공통 원본 정보 변경/충돌은 해결하지 않는다. Android는 두 DB에 걸쳐 개별 기록을 반영하므로 중단 시 새 미리보기부터 재시도하며 완료 마커는 전체 성공 후 기록한다. 지속 동기화/ tombstone/구조 복구 저널 통합은 후속 단계.
 - PC smoke fixture에 실제 신규 원본 import, 미다운로드 상태, 페이지 수, 썸네일 URL, 별점 및 중복 적용 거부 테스트 추가. 이번 양쪽 빌드 및 실기기 확인 필요. 표지 이미지/ZIP/읽기 횟수/읽기 진행/기기 경로/다운로드 상태는 전송하지 않는다.
+
+## 12. F-2 보완 및 F-3a 수동 별점·선호 증분 동기화 (2026-12-17)
+
+- 직전 CI ATPC #53 / ATKO #193 성공 확인. 최초 통합 실제 기기 적용 결과는 사용자에게서 별도로 확인받지 못함. 사용자 개발 진행 승인에 따라 후속 구현, 자동 실행 없음.
+- ATKO: 최초 통합에서 완전히 신규인 PC 병합 그룹(원래 UUID, 순서, 대표, 회차 별칭)과 신규 단편 작품명 override를 기존 native 원본 준비 및 구조 복구 journal 경로로 반영. 신규 단편 회차 별칭은 여전히 미지원이며 기존 공통 작품 구조/사용자 이름 충돌은 자동 덮어쓰지 않는다. PC의 최초 통합 누락 별점 반영 범위 및 양쪽 태그 선호 정규화 보완.
+- "지금 동기화 (별점·선호)" 버튼을 양쪽 연결 화면에 추가. **양쪽 최초 통합 적용 및 같은 연결 코드, 멤버십/그룹·별점·선호 색상 동일 상태에서 첫 실행으로 명시적 기준점을 설정**. PC → 모바일 → PC 비교 후 양쪽 버튼으로 기준점 설정, 이후 값 변경 및 PC/모바일 버튼 실행으로 시험. 기준점 불일치 시 중단; 이전 최초 통합 마커를 삭제하거나 새 폴더로 강제 전환하지 않는다.
+- 수동 변경 이력: 공통 v1 data 이벤트를 생성하는 SQLite baseline/outbox/inbox 및 transport ACK bridge, 설치별 peer writer 고정/Drive 파일 소유 확인, 별점(최초 통합된 원본/그룹만) 및 선호 등록·해제·색상 변경. 사용자 UI 편집 시각 저장, UTC 시각/writer/숫자 seq 순으로 비교, 이미 적용한 변경 뒤의 로컬 수정은 논리적으로 단조화. 일반 데이터와 inbox/기준점/clock은 로컬 SQLite 트랜잭션에 함께 커밋; 네트워크 실패 시 기존 outbox로 재시도. PC/ATKO 각각 단일 운영 namespace 연결이며 교체/재등록 UI 없음.
+- 기존 초기 서재 snapshot의 비지원 섹션(original, membership, group, standalone)은 baseline에 그대로 보존; 신규 작품/삭제/메타데이터·구조 변경 이력은 아직 전송하지 않음. 기준점 이후 등록 작품의 별점도 후속 멤버십 bridge 전까지 전송 보류. 미지원 이벤트가 수신되면 inbox 적용하지 않고 중단. 실제 데이터 자동 변경/자동 동기화는 활성화하지 않음.
+- PC LibrarySync.cs/SyncSettingsJournal.cs 및 Android AtoonSettingsJournal.kt/AtoonUserData.kt/AtoonDatabase.kt(11→12 migration). 기존 transport의 256 batch history, 256 KiB batch limit 및 수동 이벤트 단위 batch 사용은 이번 시험 단계 제한. 장기 운영 전 batching/compaction 필요. 기존 Android sync_state/outbox/inbox를 사용하며 settings clock은 revisions의 rating/preference 경로에 저장; 추후 구조 bridge는 구조 revision 경로와 분리해야 한다. PC도 baseline/outbox를 후속 대상과 연결할 것.
+- PC smoke에 baseline/변경 발생·ACK·중복 수신·반향 방지 검사, Android 순수 journal 테스트에 settings diff, 이름 표기 정규화, 최신 시각/숫자 seq 동률·기준점 비지원 영역 보존 검사 추가. 실제 CI 및 두 기기의 오프라인/재시작/동시 수정/회차 그룹 등록 검증 필요.
+- **남은 순서:** F-3b 원본 메타데이터/단편 이름/멤버십 신규 등록·삭제 및 tombstone을 위 기준점/저널에 통합, Android 양쪽 DB 원자성/복구, F-4 구조 변경 충돌 및 명시 처리, F-5 자동/오류/상태 UI. 이미지·ZIP·읽기 횟수·읽기 진도·다운로드 유무는 계속 기기별 운영.

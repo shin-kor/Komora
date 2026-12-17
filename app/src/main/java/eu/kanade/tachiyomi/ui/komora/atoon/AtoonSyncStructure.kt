@@ -63,7 +63,7 @@ internal object AtoonSyncStructure {
         return j.objectOf("favorites" to JsonObject(rows), "groups" to JsonObject(groups))
     }
 
-    suspend fun apply(db: AtoonDatabase, current: JsonObject, target: JsonObject, event: JsonObject, revisions: JsonObject) = withContext(NonCancellable) {
+    suspend fun apply(db: AtoonDatabase, current: JsonObject, target: JsonObject, event: JsonObject, revisions: JsonObject, initial: Boolean = false) = withContext(NonCancellable) {
         val beforeGroups = j.section(current, "group"); val afterGroups = j.section(target, "group")
         val changedGroups = (beforeGroups.keys + afterGroups.keys).filter { beforeGroups[it] != afterGroups[it] }
         val beforeMembers = j.section(current, "membership"); val afterMembers = j.section(target, "membership")
@@ -89,7 +89,8 @@ internal object AtoonSyncStructure {
 
         val oldGroups = changedGroups.associateWith { mangas.getMangaByUrlAndSourceId(groupUrl(db, it), exh.source.MERGED_SOURCE_ID) }
         val plan = j.objectOf("kind" to j.text("sync-structure"), "event" to event, "target" to target,
-            "revisions" to revisions, "urls" to urls, "groupUrls" to groupUrls, "before" to before, "after" to after)
+            "revisions" to revisions, "urls" to urls, "groupUrls" to groupUrls, "before" to before, "after" to after,
+            "initial" to JsonPrimitive(initial))
         db.prepareMerge(plan.toString())
         database.await(inTransaction = true) {
             // Recheck ownership immediately inside the common-DB write transaction.
@@ -148,7 +149,8 @@ internal object AtoonSyncStructure {
             }
         }
         recover(db, plan)
-        check(db.syncInbox(j.str(event, "eventId")) != null) { "동기화 병합 적용 미완료" }
+        if (initial) check(commonImage(urls, groupUrls) == after) { "최초 병합 적용 미완료" }
+        else check(db.syncInbox(j.str(event, "eventId")) != null) { "동기화 병합 적용 미완료" }
     }
 
     suspend fun recover(db: AtoonDatabase, plan: JsonObject) {
@@ -173,8 +175,14 @@ internal object AtoonSyncStructure {
             }.toMap()
             groups[checkNotNull(manga).id] = aliases
         }
+        if (plan["initial"] == JsonPrimitive(true)) {
+            check(retired.isEmpty())
+            db.finishInitialStructure(groups)
+            return
+        }
         val event = plan.getValue("event").jsonObject
         db.finishSyncStructure(j.str(event, "eventId"), event.toString(), target.toString(),
             plan.getValue("revisions").toString(), groups, retired)
     }
 }
+

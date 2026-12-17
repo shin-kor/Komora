@@ -6,7 +6,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import org.json.JSONArray
 
-internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komora-atoon.db", null, 11) {
+internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komora-atoon.db", null, 12) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE comic (id TEXT PRIMARY KEY, url TEXT NOT NULL, title TEXT NOT NULL, cover TEXT, authors TEXT NOT NULL, tags TEXT NOT NULL, language TEXT NOT NULL, category TEXT NOT NULL, date TEXT NOT NULL, seen INTEGER NOT NULL DEFAULT 0)")
         db.execSQL("CREATE TABLE cache (key TEXT PRIMARY KEY, toon_id TEXT NOT NULL, kind TEXT NOT NULL, bytes INTEGER NOT NULL, accessed INTEGER NOT NULL)")
@@ -19,6 +19,7 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
         createGroupAliases(db)
         createSyncIds(db)
         createSyncJournal(db)
+        createManualSync(db)
     }
 
     private fun createSyncIds(db: SQLiteDatabase) {
@@ -42,14 +43,82 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
         db.execSQL("CREATE TABLE IF NOT EXISTS sync_conflict (event_id TEXT PRIMARY KEY, payload TEXT NOT NULL, reason TEXT NOT NULL)")
     }
 
+    // KMK -->
+    private fun createManualSync(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS sync_manual_binding (id INTEGER PRIMARY KEY CHECK(id=1), ns TEXT NOT NULL, folder TEXT NOT NULL, writer TEXT NOT NULL, peer_writer TEXT NOT NULL)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS sync_manual_edit (path TEXT PRIMARY KEY, at TEXT NOT NULL)")
+    }
+
+    data class ManualBinding(val namespace: String, val folder: String, val writer: String, val peerWriter: String)
+
+    fun manualBinding(): ManualBinding? = readableDatabase.rawQuery("SELECT ns,folder,writer,peer_writer FROM sync_manual_binding WHERE id=1", null).use {
+        if (it.moveToFirst()) ManualBinding(it.getString(0), it.getString(1), it.getString(2), it.getString(3)) else null
+    }
+
+    fun initManualSync(binding: ManualBinding, snapshot: String) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            check(manualBinding() == null && syncState() == null)
+            db.execSQL("INSERT INTO sync_manual_binding VALUES(1,?,?,?,?)", arrayOf(binding.namespace, binding.folder, binding.writer, binding.peerWriter))
+            initSyncState(snapshot, "{}", binding.writer)
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+
+    // Local UI changes and their edit timestamp share a transaction.
+    fun recordManualEdit(paths: List<String>, change: () -> Unit) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            change()
+            val at = java.time.Instant.ofEpochMilli(System.currentTimeMillis()).toString()
+            paths.forEach { path ->
+                db.execSQL("INSERT OR REPLACE INTO sync_manual_edit VALUES(?,?)", arrayOf(path, at))
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+
+    fun manualEditTime(path: String): String? = readableDatabase.rawQuery("SELECT at FROM sync_manual_edit WHERE path=?", arrayOf(path)).use {
+        if (it.moveToFirst()) it.getString(0) else null
+    }
+
+    // Every supported remote setting lives in this SQLite DB; commit values, inbox and revision together.
+    fun finishManualEvent(previous: SyncState, id: String, payload: String, snapshot: String, revisions: String, apply: () -> Unit) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            check(syncState() == previous && syncInbox(id) == null)
+            apply()
+            db.insertOrThrow("sync_inbox", null, ContentValues().apply {
+                put("event_id", id)
+                put("payload", payload)
+            })
+            writeSyncState(snapshot, revisions, previous.next)
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+
+    fun finishInitialStructure(groups: Map<Long, Map<String, String>>) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            groups.forEach { (id, names) -> replaceAliases(id, names) }
+            clearMerge()
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+    // KMK <--
+
     data class SyncState(val writer: String, val next: Long, val snapshot: String, val revisions: String)
     fun syncState(): SyncState? = readableDatabase.rawQuery("SELECT writer,next_seq,snapshot,revisions FROM sync_state WHERE id=1", null).use {
         if (it.moveToFirst()) SyncState(it.getString(0), it.getLong(1), it.getString(2), it.getString(3)) else null
     }
     // Called only after explicit initial reconciliation. Never synthesize fresh timestamps for existing data.
-    fun initSyncState(snapshot: String, revisions: String) {
+    fun initSyncState(snapshot: String, revisions: String, writer: String = java.util.UUID.randomUUID().toString()) {
         writableDatabase.insertOrThrow("sync_state", null, ContentValues().apply {
-            put("id", 1); put("writer", java.util.UUID.randomUUID().toString()); put("next_seq", 1L)
+            put("id", 1); put("writer", writer); put("next_seq", 1L)
             put("snapshot", snapshot); put("revisions", revisions)
         })
     }
@@ -383,6 +452,7 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
         if (oldVersion < 9) createGroupAliases(db)
         if (oldVersion < 10) createSyncIds(db)
         if (oldVersion < 11) createSyncJournal(db)
+        if (oldVersion < 12) createManualSync(db)
     }
 
     fun allTags(): List<AtoonStoredTag> = readableDatabase.rawQuery("SELECT namespace,name,display_name,search_value,last_seen FROM tag ORDER BY name COLLATE NOCASE,namespace", null).use { cursor ->
@@ -499,4 +569,5 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
     }
     fun removeCache(key: String) { writableDatabase.delete("cache", "key=?", arrayOf(key)) }
 }
+
 

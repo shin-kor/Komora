@@ -188,7 +188,7 @@ internal class AtoonDriveProbe(private val token: String) {
 
     // KMK -->
     /** Explicit production API, not connected to the test button or automatic sync. */
-    suspend fun exchangeSync(journal: AtoonSyncTransportStore): Int = withContext(Dispatchers.IO) {
+    suspend fun exchangeSync(journal: AtoonSyncTransportStore, peerWriter: String? = null): Int = withContext(Dispatchers.IO) {
         val namespace = journal.namespace
         val folder = id(journal.folder)
         val metadata = api("/drive/v3/files/$folder", mapOf("fields" to "id,name,description,mimeType,trashed,ownedByMe"))
@@ -206,7 +206,7 @@ internal class AtoonDriveProbe(private val token: String) {
             val query = mutableMapOf(
                 "q" to "'$folder' in parents and trashed = false and name contains '$prefix'",
                 "pageSize" to "100",
-                "fields" to "nextPageToken,incompleteSearch,files(id,name,size,mimeType)",
+                "fields" to "nextPageToken,incompleteSearch,files(id,name,size,mimeType,ownedByMe)",
             )
             page?.let { query["pageToken"] = it }
             val result = api("/drive/v3/files", query)
@@ -216,10 +216,13 @@ internal class AtoonDriveProbe(private val token: String) {
                 val name = file.getValue("name").jsonPrimitive.content
                 if (!name.startsWith(prefix)) continue
                 val size = file["size"]?.jsonPrimitive?.content?.toLongOrNull()
-                require(file["mimeType"] == JsonPrimitive("application/json") && size != null && size in 1L..AtoonSyncWire.MAX_BYTES.toLong())
+                require(file["ownedByMe"] == JsonPrimitive(true) && file["mimeType"] == JsonPrimitive("application/json") && size != null && size in 1L..AtoonSyncWire.MAX_BYTES.toLong())
                 require(remote.size < 256 || name in remote) { "Sync batch history limit exceeded" }
                 val data = api("/drive/v3/files/${id(file.getValue("id").jsonPrimitive.content)}", mapOf("alt" to "media"))
                 val batch = AtoonSyncWire.parse(data.toString(), namespace, name)
+                if (peerWriter != null) require(
+                    if (batch.writer == journal.writer) batch.source == "atko" else batch.writer == peerWriter && batch.source == "atpc",
+                ) { "Unexpected sync writer" }
                 val previous = remote.put(name, batch)
                 require(previous == null || previous.payload == batch.payload) { "Conflicting remote batch" }
             }
@@ -314,8 +317,9 @@ internal class AtoonDriveProbe(private val token: String) {
                 val data = api("/drive/v3/files/${id(uploaded.getValue("id").jsonPrimitive.content)}", mapOf("alt" to "media"), limit = AtoonPreviewPacket.MAX_BYTES)
                 require(AtoonPreviewPacket.parse(namespace, name, data).payload == local.payload) { "Preview upload verification failed" }
             }
-            peer?.let { AtoonInitialPreview.Exchange(local.snapshot, it.snapshot, AtoonInitialPreview.compare(it.snapshot, local.snapshot)) }
+            peer?.let { AtoonInitialPreview.Exchange(local.snapshot, it.snapshot, AtoonInitialPreview.compare(it.snapshot, local.snapshot), it.identity.writer) }
         }
     // KMK <--
 }
+
 
