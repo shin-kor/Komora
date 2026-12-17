@@ -251,7 +251,7 @@ internal class AtoonDriveProbe(private val token: String) {
     // KMK -->
     private data class PreviewFile(val name: String, val id: String, val created: Instant, val identity: AtoonPreviewPacket.Identity)
 
-    suspend fun exchangeInitialPreview(binding: AtoonPreviewPacket.Binding, writer: String, snapshot: JsonObject): AtoonInitialPreview.Overview? =
+    suspend fun exchangeInitialPreview(binding: AtoonPreviewPacket.Binding, writer: String, snapshot: JsonObject): AtoonInitialPreview.Exchange? =
         withContext(Dispatchers.IO) {
             val namespace = binding.namespace
             val folder = id(binding.folder)
@@ -314,7 +314,8 @@ internal class AtoonDriveProbe(private val token: String) {
                 val data = api("/drive/v3/files/${id(uploaded.getValue("id").jsonPrimitive.content)}", mapOf("alt" to "media"), limit = AtoonPreviewPacket.MAX_BYTES)
                 require(AtoonPreviewPacket.parse(namespace, name, data).payload == local.payload) { "Preview upload verification failed" }
             }
-            peer?.let { AtoonInitialPreview.compare(it.snapshot, local.snapshot) }
+            peer?.let { AtoonInitialPreview.Exchange(local.snapshot, it.snapshot, AtoonInitialPreview.compare(it.snapshot, local.snapshot)) }
         }
     // KMK <--
 }
+

@@ -20,6 +20,8 @@ internal object AtoonInitialPreview {
         val androidPending: Int,
     )
 
+    data class Exchange(val local: JsonObject, val remote: JsonObject, val overview: Overview)
+
     private fun section(snapshot: JsonObject, name: String) = snapshot.getValue(name).jsonObject
 
     private fun validate(snapshot: JsonObject, source: String) {
@@ -60,3 +62,4 @@ internal object AtoonInitialPreview {
     }
 }
 // KMK <--
+

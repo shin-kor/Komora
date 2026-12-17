@@ -264,4 +264,9 @@
     <string name="komora_sync_preview_wait">모바일 서재 정보 전송 완료. PC에서도 비교를 실행하고 다시 시도하세요.</string>
     <string name="komora_sync_preview_result">PC 전용: %1$d / 모바일 전용: %2$d / 공통: %3$d\n구조 충돌: %4$d / 원본 정보 차이: %5$d\n정보 보완 필요: PC %6$d / 모바일 %7$d\n미리보기 완료. 서재는 변경하지 않았습니다.</string>
     <string name="komora_sync_preview_conflicts">충돌 원본 ID: %1$s</string>
+    <string name="komora_sync_initial_apply">비교 결과 최초 통합 적용</string>
+    <string name="komora_sync_initial_consent">PC 전용 원본 %1$d개를 서재에 등록하고 누락 선호·별점을 반영할까요? 기존 작품과 다운로드 파일은 변경하지 않습니다.</string>
+    <string name="komora_sync_initial_changed">서재 정보가 변경되었습니다. 다시 비교하세요.</string>
+    <string name="komora_sync_initial_done">최초 통합 완료: 원본 %1$d개 등록. 이미지와 ZIP은 전송하지 않았습니다.</string>
+    <string name="komora_sync_initial_cancel">취소</string>
 </resources>

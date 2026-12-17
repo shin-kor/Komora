@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -57,6 +58,9 @@ internal class AtoonDriveProbeScreen : Screen() {
         // KMK -->
         val previewPrefs = remember { context.getSharedPreferences("atoon-sync-preview-v1", Context.MODE_PRIVATE) }
         var syncCode by remember { mutableStateOf(previewPrefs.getString("binding", "").orEmpty()) }
+        var approved by remember { mutableStateOf<AtoonInitialPreview.Exchange?>(null) }
+        var approvedCode by remember { mutableStateOf("") }
+        var confirmApply by remember { mutableStateOf(false) }
         // KMK <--
         var enabled by remember { mutableStateOf(prefs.getBoolean("auth-enabled", false)) }
         var busy by remember { mutableStateOf(false) }
@@ -73,7 +77,7 @@ internal class AtoonDriveProbeScreen : Screen() {
         }
 
         @Suppress("DEPRECATION")
-        fun accept(result: AuthorizationResult, test: Boolean, preview: Boolean = false) {
+        fun accept(result: AuthorizationResult, test: Boolean, preview: Boolean = false, applyInitial: Boolean = false) {
             val access = result.accessToken
             if (access.isNullOrBlank()) {
                 fail("Drive 권한이 승인되지 않았습니다.")
@@ -90,23 +94,43 @@ internal class AtoonDriveProbeScreen : Screen() {
                 if (account != null) putString("account", account)
             }.apply()
             enabled = true
-            if (!test && !preview) {
+            if (!test && !preview && !applyInitial) {
                 fail("Google 인증 확인 완료. 이후 테스트에서 자동 갱신합니다.")
                 return
             }
             val id = folder.trim()
-            message = if (preview) context.stringResource(KMR.strings.komora_sync_preview_busy) else "JSON 송수신 검증 중…"
+            message = if (preview || applyInitial) context.stringResource(KMR.strings.komora_sync_preview_busy) else "JSON 송수신 검증 중…"
             scope.launch {
                 var clearing = false
                 try {
                     // KMK -->
-                    if (preview) {
+                    if (preview || applyInitial) {
                         val binding = AtoonPreviewPacket.binding(syncCode)
                         val writer = previewPrefs.getString("writer", null) ?: java.util.UUID.randomUUID().toString().also {
                             check(previewPrefs.edit().putString("writer", it).commit())
                         }
                         val snapshot = kotlinx.serialization.json.Json.parseToJsonElement(AtoonUserData.syncSnapshot(context).toString()) as kotlinx.serialization.json.JsonObject
-                        val overview = AtoonDriveProbe(access).exchangeInitialPreview(binding, writer, snapshot)
+                        val plan = approved
+                        if (applyInitial) {
+                            require(plan != null && approvedCode == binding.toString() && plan.local == snapshot) {
+                                context.stringResource(KMR.strings.komora_sync_initial_changed)
+                            }
+                        } else {
+                            approved = null
+                        }
+                        val exchange = AtoonDriveProbe(access).exchangeInitialPreview(binding, writer, snapshot)
+                        if (applyInitial) {
+                            require(exchange != null && plan != null && exchange.remote == plan.remote) {
+                                context.stringResource(KMR.strings.komora_sync_initial_changed)
+                            }
+                            val count = AtoonUserData.applyInitialPreview(context, binding.namespace, plan)
+                            approved = null
+                            message = context.stringResource(KMR.strings.komora_sync_initial_done, count)
+                            return@launch
+                        }
+                        approved = exchange
+                        approvedCode = binding.toString()
+                        val overview = exchange?.overview
                         check(previewPrefs.edit().putString("binding", binding.toString()).commit())
                         message = if (overview == null) {
                             context.stringResource(KMR.strings.komora_sync_preview_wait)
@@ -160,7 +184,7 @@ internal class AtoonDriveProbeScreen : Screen() {
             }
         }
 
-        fun authorize(interactive: Boolean, test: Boolean = false, preview: Boolean = false) {
+        fun authorize(interactive: Boolean, test: Boolean = false, preview: Boolean = false, applyInitial: Boolean = false) {
             if (busy) return
             busy = true
             message = "Google 인증 확인 중…"
@@ -177,7 +201,7 @@ internal class AtoonDriveProbeScreen : Screen() {
                                 fail("Google 계정 인증 버튼을 눌러 권한을 다시 확인하세요.")
                             }
                         } else {
-                            accept(result, test, preview)
+                            accept(result, test, preview, applyInitial)
                         }
                     } catch (_: Exception) {
                         fail("Google 인증을 완료할 수 없습니다.")
@@ -207,15 +231,35 @@ internal class AtoonDriveProbeScreen : Screen() {
                 HorizontalDivider()
                 Text(context.stringResource(KMR.strings.komora_sync_preview_title))
                 Text(context.stringResource(KMR.strings.komora_sync_preview_consent))
-                OutlinedTextField(value = syncCode, onValueChange = { syncCode = it }, modifier = Modifier.fillMaxWidth(),
+                OutlinedTextField(value = syncCode, onValueChange = { syncCode = it; approved = null }, modifier = Modifier.fillMaxWidth(),
                     enabled = !busy, label = { Text(context.stringResource(KMR.strings.komora_sync_preview_code)) }, singleLine = true)
                 Button(enabled = !busy && enabled && syncCode.isNotBlank(), onClick = {
                     authorize(interactive = false, preview = true)
                 }) { Text(context.stringResource(KMR.strings.komora_sync_preview_start)) }
+                Button(enabled = !busy && enabled && approved != null && approvedCode == syncCode.trim(), onClick = {
+                    confirmApply = true
+                }) { Text(context.stringResource(KMR.strings.komora_sync_initial_apply)) }
+                if (confirmApply) {
+                    AlertDialog(
+                        onDismissRequest = { confirmApply = false },
+                        title = { Text(context.stringResource(KMR.strings.komora_sync_initial_apply)) },
+                        text = { Text(context.stringResource(KMR.strings.komora_sync_initial_consent, approved?.overview?.pcOnly?.size ?: 0)) },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                confirmApply = false
+                                authorize(interactive = false, applyInitial = true)
+                            }) { Text(context.stringResource(KMR.strings.komora_sync_initial_apply)) }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { confirmApply = false }) { Text(context.stringResource(KMR.strings.komora_sync_initial_cancel)) }
+                        },
+                    )
+                }
                 // KMK <--
                 TextButton(enabled = !busy && enabled, onClick = {
                     prefs.edit().remove("auth-enabled").remove("account").apply()
                     enabled = false
+                    approved = null
                     message = "이 기기의 연결 설정 제거 완료. Google 계정 전체 권한은 유지됩니다."
                 }) { Text("이 기기 인증 정보 제거") }
                 if (busy) CircularProgressIndicator()
@@ -224,3 +268,4 @@ internal class AtoonDriveProbeScreen : Screen() {
         }
     }
 }
+

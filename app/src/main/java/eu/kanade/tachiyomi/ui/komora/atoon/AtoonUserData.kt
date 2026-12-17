@@ -1,6 +1,14 @@
 package eu.kanade.tachiyomi.ui.komora.atoon
 
 import android.content.Context
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -153,7 +161,9 @@ internal object AtoonUserData {
     // These primitive adapters are called only after the sync engine validates an event.
     // Structural editing of groups and inbox/revision commit is deliberately separate.
     suspend fun syncSetStandaloneMembership(context: Context, comic: AtoonComic, favorite: Boolean): Boolean =
-        withContext(Dispatchers.IO) { lock.withLock {
+        withContext(Dispatchers.IO) { lock.withLock { setStandaloneMembership(context, comic, favorite) } }
+
+    private suspend fun setStandaloneMembership(context: Context, comic: AtoonComic, favorite: Boolean): Boolean {
             val id = requireNotNull(AtoonSyncSnapshot.originalId(comic.toonId))
             val db = AtoonRepository.get(context).db
             AtoonMergeService.recover(db)
@@ -185,11 +195,15 @@ internal object AtoonUserData {
             }
             works.value = db.userData()
             mangaWorks.value = AtoonLibraryRepository.workStats(db)
-            true
-        } }
+            return true
+    }
 
     // Independent work/chapter ratings; return false when the required local identity is not yet available.
     suspend fun syncSetRating(context: Context, key: String, value: Int?): Boolean = withContext(Dispatchers.IO) { lock.withLock {
+        setSyncRating(context, key, value)
+    } }
+
+    private suspend fun setSyncRating(context: Context, key: String, value: Int?): Boolean {
         require(value == null || value in 1..5)
         val db = AtoonRepository.get(context).db
         AtoonMergeService.recover(db)
@@ -203,16 +217,18 @@ internal object AtoonUserData {
             repo.getMangaBySourceId(AtoonSource.ID).filter { AtoonSyncSnapshot.originalId(it.url) == id }
         }
         require(candidates.size <= 1) { "별점 원본이 중복됩니다." }
-        val manga = candidates.singleOrNull() ?: return@withLock false
+        val manga = candidates.singleOrNull() ?: return false
         if (key.startsWith("chapter:")) db.setRating(manga.url, value)
         else db.setMangaRating(manga.id, manga.url, value)
         works.value = db.userData()
         mangaWorks.value = AtoonLibraryRepository.workStats(db)
-        true
-    } }
+        return true
+    }
 
     suspend fun syncSetPreference(context: Context, key: String, display: String, color: String?): Boolean =
-        withContext(Dispatchers.IO) { lock.withLock {
+        withContext(Dispatchers.IO) { lock.withLock { setSyncPreference(context, key, display, color) } }
+
+    private suspend fun setSyncPreference(context: Context, key: String, display: String, color: String?): Boolean {
             val kind = key.substringBefore(':')
             val label = if (kind == "tag") when {
                 display.startsWith("female:", true) -> display.substringAfter(':') + " ♀"
@@ -228,8 +244,87 @@ internal object AtoonUserData {
             db.setPreference(kind, existing.singleOrNull()?.display ?: label,
                 color?.substring(1)?.toLong(16)?.let { (it or 0xFF000000L).toInt() })
             preferences.value = db.preferences()
-            true
+            return true
+    }
+
+    // KMK -->
+    // Only a user-approved additive first import; never replay snapshots for continuing sync.
+    suspend fun applyInitialPreview(context: Context, namespace: String, approved: AtoonInitialPreview.Exchange): Int =
+        withContext(Dispatchers.IO) { lock.withLock {
+            require(AtoonSyncFixture.writer(namespace))
+            val prefs = context.getSharedPreferences("atoon-sync-initial-import-v1", Context.MODE_PRIVATE)
+            check(!prefs.getBoolean(namespace, false)) { "이 운영 폴더의 최초 통합은 이미 완료되었습니다." }
+            val repository = AtoonRepository.get(context)
+            val db = repository.db
+            AtoonMergeService.recover(db)
+            val current = AtoonSyncJournal.parse(AtoonSyncSnapshot.capture(context, db).toString())
+            check(current == approved.local) { "서재가 변경되었습니다. 다시 비교하세요." }
+            val remote = approved.remote
+            AtoonSyncWire.validatePreview(remote, "atpc")
+            val overview = AtoonInitialPreview.compare(remote, current)
+            require(overview.structureConflicts.isEmpty() && overview.pcPending == 0 && overview.androidPending == 0) {
+                "구조 충돌 또는 정보 보완 항목을 먼저 해결하세요."
+            }
+            val originals = remote.getValue("original").jsonObject
+            val memberships = remote.getValue("membership").jsonObject
+            val standalone = remote.getValue("standalone").jsonObject
+            val origin = AtoonSettings.baseUrl(context).toHttpUrl()
+            fun JsonObject.str(key: String) = get(key)?.jsonPrimitive?.contentOrNull
+            fun JsonObject.strings(key: String) = get(key)?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty()
+            val comics = overview.pcOnly.map { id ->
+                val member = memberships.getValue(id).jsonObject
+                val custom = standalone[id]?.jsonObject
+                require(member.str("state") == "standalone" && custom != null &&
+                    custom.str("titleOverride") == null && custom.str("chapterAlias") == null) {
+                    "PC 병합 또는 사용자 이름이 있는 원본은 후속 구조 동기화에서 적용합니다."
+                }
+                val info = originals.getValue(id).jsonObject
+                val url = requireNotNull(info.str("sourceUrl")?.toHttpUrlOrNull())
+                val number = id.substringAfter(':')
+                require(url.isHttps && url.host == origin.host && url.port == origin.port &&
+                    Regex("(?<![0-9])" + number + "(?:[.]html)?$").containsMatchIn(url.encodedPath)) {
+                    "원본 ID 또는 현재 Atoon 도메인 불일치: $id"
+                }
+                val toonId = "${origin.scheme}://${origin.host}:${origin.port}/$number"
+                AtoonComic(toonId, url.toString(), requireNotNull(info.str("title")), info.str("thumbnailUrl"),
+                    info.strings("authors"), info.strings("tags"), info.str("language").orEmpty(), info.str("category").orEmpty(),
+                    "", info["pageCount"]?.jsonPrimitive?.intOrNull)
+            }
+            val localPreferences = current.getValue("preference").jsonObject
+            val newPreferences = remote.getValue("preference").jsonObject.filterKeys { it !in localPreferences }
+            // Validate the same key normalization before any favorite is changed.
+            newPreferences.forEach { (key, entry) ->
+                val display = requireNotNull(entry.jsonObject.str("displayName"))
+                val label = if (key.startsWith("tag:")) when {
+                    display.startsWith("female:", true) -> display.substringAfter(':') + " ♀"
+                    display.startsWith("male:", true) -> display.substringAfter(':') + " ♂"
+                    else -> display
+                } else display
+                require(AtoonSyncSnapshot.preferenceKey(key.substringBefore(':'), label) == key)
+            }
+            // Each record is retryable; normal local DB APIs preserve existing reading and files.
+            // After an interruption, run a new preview to import only still-missing records.
+            for (comic in comics) {
+                check(setStandaloneMembership(context, comic, true))
+                val id = requireNotNull(AtoonSyncSnapshot.originalId(comic.toonId))
+                val cached = Injekt.get<MangaRepository>().getMangaBySourceId(AtoonSource.ID)
+                    .single { AtoonSyncSnapshot.originalId(it.url) == id }
+                comic.pageCount?.let { repository.rememberPageCount(cached.url, it) }
+            }
+            val localRatings = current.getValue("rating").jsonObject
+            val eligible = current.getValue("membership").jsonObject.keys + overview.pcOnly
+            remote.getValue("rating").jsonObject.forEach { (key, entry) ->
+                if (key !in localRatings && key.substringAfter(':') in eligible) {
+                    check(setSyncRating(context, key, entry.jsonObject["value"]?.jsonPrimitive?.intOrNull))
+                }
+            }
+            newPreferences.forEach { (key, entry) ->
+                check(setSyncPreference(context, key, requireNotNull(entry.jsonObject.str("displayName")), entry.jsonObject.str("color")))
+            }
+            check(prefs.edit().putBoolean(namespace, true).commit())
+            comics.size
         } }
+    // KMK <--
 
     suspend fun merge(context: Context, ids: Set<Long>, targetId: Long) = withContext(Dispatchers.IO) { lock.withLock {
         val db = AtoonRepository.get(context).db
@@ -381,4 +476,5 @@ internal class AtoonPreferencesScreen(private val kind: String) : Screen() {
         editing?.let { AtoonPreferenceDialog(kind, it) { editing = null } }
     }
 }
+
 
