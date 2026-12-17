@@ -93,6 +93,36 @@ internal object AtoonSyncJournal {
     }
     // KMK <--
 
+    // KMK -->
+    val originalFields = listOf("title", "sourceUrl", "authors", "tags", "thumbnailUrl", "pageCount")
+    val customFields = listOf("titleOverride", "chapterAlias")
+
+    fun metadataChanges(before: JsonObject, after: JsonObject): List<JsonObject> = buildList {
+        if (after["pending"]?.jsonArray?.isEmpty() != true) return@buildList
+        for (key in section(before, "membership").keys.sorted()) {
+            if (memberState(before, key) != "standalone" || memberState(after, key) != "standalone") continue
+            for (entity in listOf("original", "standalone")) {
+                val a = section(before, entity)[key]?.jsonObject ?: continue
+                val b = section(after, entity)[key]?.jsonObject ?: continue
+                for (field in if (entity == "original") originalFields else customFields) {
+                    val fresh = b[field] ?: continue
+                    if (entity == "original" && (fresh == JsonNull || ((field == "authors" || field == "tags") && fresh.jsonArray.isEmpty()))) continue
+                    if (fresh != a[field]) add(change(entity, key, "patch", objectOf(field to fresh)))
+                }
+            }
+        }
+    }
+
+    fun metadataPath(change: JsonObject): String = path(change) + "/" + change.getValue("value").jsonObject.keys.single()
+
+    fun applyMetadata(snapshot: JsonObject, change: JsonObject): JsonObject {
+        val entity = str(change, "entity")
+        val key = str(change, "key")
+        val old = section(snapshot, entity).getValue(key).jsonObject
+        return setSection(snapshot, entity, key, JsonObject(old + change.getValue("value").jsonObject))
+    }
+    // KMK <--
+
     fun validateStructure(snapshot: JsonObject) {
         val groups = section(snapshot, "group"); val memberships = section(snapshot, "membership")
         val owners = mutableMapOf<String, String>()

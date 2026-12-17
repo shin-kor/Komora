@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.ui.komora.atoon
 
+import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -40,6 +41,24 @@ class AtoonSettingsJournalTest {
         assertEquals(info, j.section(removed, "original")["atoon:2"])
         assertEquals(deletion["eventId"], j.updateRevisions(revisions, deletion)["membership/atoon:2"])
         assertTrue(j.standaloneChanges(removed, before).isEmpty())
+    }
+
+    @Test
+    fun metadataChangesAreFieldLevelAndIgnoreUnknownCatalogueValues() {
+        val base = j.setSection(j.setSection(after, "original", "atoon:2",
+            j.parse("""{"title":"Old","sourceUrl":"https://example.com/2.html","authors":["A"],"pageCount":3}""")),
+            "standalone", "atoon:2", j.parse("""{"titleOverride":"Custom","chapterAlias":null}"""))
+        val updated = j.setSection(j.setSection(base, "original", "atoon:2",
+            j.parse("""{"title":"New","sourceUrl":"https://example.com/2.html","authors":[]}""")),
+            "standalone", "atoon:2", j.parse("""{"titleOverride":null,"chapterAlias":"Alias"}"""))
+        val patches = j.metadataChanges(base, updated)
+        assertEquals(setOf("original/atoon:2/title", "standalone/atoon:2/titleOverride", "standalone/atoon:2/chapterAlias"),
+            patches.map(j::metadataPath).toSet())
+        val result = patches.fold(base, j::applyMetadata)
+        assertTrue(j.metadataChanges(result, updated).isEmpty())
+        assertEquals(base["membership"], result["membership"])
+        assertEquals(j.section(base, "original").getValue("atoon:2").jsonObject["authors"],
+            j.section(result, "original").getValue("atoon:2").jsonObject["authors"])
     }
 
     @Test

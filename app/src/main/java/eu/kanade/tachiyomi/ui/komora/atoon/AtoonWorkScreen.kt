@@ -16,6 +16,11 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
+// KMK -->
+import androidx.compose.material3.OutlinedTextField
+import tachiyomi.core.common.i18n.stringResource
+import tachiyomi.i18n.kmk.KMR
+// KMK <--
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -59,6 +64,11 @@ internal class AtoonWorkScreen(private val mangaId: Long) : Screen() {
         var work by remember { mutableStateOf<AtoonLibraryWork?>(null) }
         var loading by remember { mutableStateOf(true) }
         var editing by remember { mutableStateOf(false) }
+        // KMK -->
+        var editingNames by remember { mutableStateOf(false) }
+        var workName by remember { mutableStateOf("") }
+        var chapterName by remember { mutableStateOf("") }
+        // KMK <--
         var migrating by remember { mutableStateOf(false) }
         var busy by remember { mutableStateOf(false) }
         var aliases by remember { mutableStateOf(emptyMap<String, String>()) }
@@ -93,6 +103,36 @@ internal class AtoonWorkScreen(private val mangaId: Long) : Screen() {
                 }
             }
         }
+        // KMK -->
+        if (editingNames) AlertDialog(
+            onDismissRequest = { if (!busy) editingNames = false },
+            title = { Text(context.stringResource(KMR.strings.komora_sync_custom_names)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = workName, onValueChange = { workName = it }, enabled = !busy,
+                        label = { Text(context.stringResource(KMR.strings.komora_sync_custom_title)) }, singleLine = true)
+                    OutlinedTextField(value = chapterName, onValueChange = { chapterName = it }, enabled = !busy,
+                        label = { Text(context.stringResource(KMR.strings.komora_sync_custom_chapter)) }, singleLine = true)
+                    Text(context.stringResource(KMR.strings.komora_sync_custom_reset))
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !busy, onClick = {
+                    busy = true
+                    scope.launch {
+                        try {
+                            AtoonUserData.editStandaloneNames(context, mangaId, workName, chapterName)
+                            editingNames = false
+                            revision++
+                        } catch (e: CancellationException) { throw e }
+                        catch (e: Exception) { error = e.message ?: context.stringResource(KMR.strings.komora_sync_custom_names) }
+                        finally { busy = false }
+                    }
+                }) { Text(context.stringResource(KMR.strings.komora_sync_custom_save)) }
+            },
+            dismissButton = { TextButton(enabled = !busy, onClick = { editingNames = false }) { Text(context.stringResource(KMR.strings.komora_sync_initial_cancel)) } },
+        )
+        // KMK <--
         if (migrating) AlertDialog(
             onDismissRequest = { if (!busy) migrating = false },
             title = { Text("기존 병합 전환") },
@@ -127,6 +167,17 @@ internal class AtoonWorkScreen(private val mangaId: Long) : Screen() {
             } else if (current != null && current.chapters.size > 1) {
                 TextButton(enabled = !busy, onClick = { migrating = true }) { Text("구조 전환") }
             } else {
+                // KMK -->
+                val entry = current?.chapters?.singleOrNull()
+                val original = entry?.original
+                if (current != null && entry != null && original != null) {
+                    TextButton(enabled = !busy, onClick = {
+                        workName = current.manga.title.takeIf { it != original.title }.orEmpty()
+                        chapterName = aliases[entry.chapter.url].orEmpty()
+                        editingNames = true
+                    }) { Text(context.stringResource(KMR.strings.komora_sync_custom_names)) }
+                }
+                // KMK <--
                 TextButton(onClick = { navigator.push(MangaScreen(mangaId)) }) { Text("작품 관리") }
             }
         }) }) { padding ->
@@ -140,7 +191,7 @@ internal class AtoonWorkScreen(private val mangaId: Long) : Screen() {
                         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             // Single original title is already present in the chapter row.
-                            if (current.chapters.size > 1) {
+                            if (current.chapters.size > 1 || current.chapters.singleOrNull()?.original?.title?.let { it != current.manga.title } == true) {
                                 Text(current.manga.title, style = MaterialTheme.typography.headlineSmall)
                             }
                             FilledTonalButton(
@@ -190,3 +241,4 @@ internal class AtoonWorkScreen(private val mangaId: Long) : Screen() {
         }
     }
 }
+

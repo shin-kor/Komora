@@ -79,7 +79,9 @@ internal object AtoonSyncSnapshot {
             owners.addAll(originals)
             val groupKey = if (group) groupId(manga.url, db) else null
             val cached = db.comics(chapters.map { it.url }).associateBy { it.toonId }
-            val aliases = if (group) db.aliases(manga.id) else emptyMap()
+            // KMK -->
+            val aliases = db.aliases(manga.id)
+            // KMK <--
             val members = JSONArray()
             chapters.forEachIndexed { index, chapter ->
                 val id = originals[index]
@@ -101,7 +103,7 @@ internal object AtoonSyncSnapshot {
                 if (!group) {
                     val override = comic?.let { if (manga.title != it.title) manga.title else null }
                     standalone.put(id, JSONObject().put("titleOverride", override ?: JSONObject.NULL)
-                        .put("chapterAlias", JSONObject.NULL))
+                        .put("chapterAlias", aliases[chapter.url] ?: JSONObject.NULL))
                     putRating("work:$id", mangaUsers[manga.id]?.rating)
                 }
             }
@@ -144,3 +146,4 @@ internal object AtoonSyncSnapshot {
             .put("pending", pending)
     }
 }
+

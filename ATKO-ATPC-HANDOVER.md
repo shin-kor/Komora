@@ -6,8 +6,8 @@
 
 | 구분 | 저장소 / 실제 개발 브랜치 | 기능 기준 커밋 | 마지막 확인된 빌드 |
 |---|---|---|---|
-| ATPC (AToon-PC, Windows WPF .NET 8) | [shin-kor/AToon-PC](https://github.com/shin-kor/AToon-PC/tree/main) / main | dc08ae8457d2ddbaca726448b43dcd848ed6a476 | [#49 성공](https://github.com/shin-kor/AToon-PC/actions/runs/49858724874) |
-| ATKO (Komora Android 내 Atoon 전용 기능) | [shin-kor/Komora](https://github.com/shin-kor/Komora/tree/komora-dev) / **komora-dev** | 09a5895d26e0a420906dd7cb49a5c2bfc27e7db7 | [#188 성공](https://github.com/shin-kor/Komora/actions/runs/49858718405) |
+| ATPC (AToon-PC, Windows WPF .NET 8) | [shin-kor/AToon-PC](https://github.com/shin-kor/AToon-PC/tree/main) / main | 870bb4453fe9975209aa02ca2f13982de7759267 | [#55 성공](https://github.com/shin-kor/AToon-PC/actions/runs/49954642018) |
+| ATKO (Komora Android 내 Atoon 전용 기능) | [shin-kor/Komora](https://github.com/shin-kor/Komora/tree/komora-dev) / **komora-dev** | 88885fd47e544078e99a79c06ee6d65bfb187adf | [#195 성공](https://github.com/shin-kor/Komora/actions/runs/49954645550) |
 
 - Komora의 master는 개발 대상이 아니다. 기존 Komikku 백업 Google Drive 기능과 Atoon 전용 동기화를 혼동하지 않는다.
 - 배포: PC [EXE artifact](https://github.com/shin-kor/AToon-PC/actions/runs/49858724874/artifacts/17028296241), Android [arm64 APK artifact](https://github.com/shin-kor/Komora/actions/runs/49858718405/artifacts/17029701210). GitHub 로그인 필요, 보존 기간 만료 가능. 이 링크는 기능 기준 빌드이며 문서 커밋과 무관하다.
@@ -24,7 +24,7 @@ ATKO 서재와 ATPC 다운로드 목록을 양방향 동기화한다. 각 앱의
 - 목록 삭제는 양쪽에서 제거하지만 실제 파일을 보존한다. ATPC 로컬 파일만 삭제하면 해당 회차만 미다운로드 전환, ATKO 서재 유지. 보존된 ZIP 스캔으로 삭제 목록이 부활하지 않도록 한다.
 - 최초 통합은 ATKO 기존 서재 + 원본 ID가 확인되는 신규 ATPC 작품. 과거 ZIP의 대량 등록/추측 매핑은 제외.
 - ATPC 단일 목록 통합 표시 및 다운로드 상태 필터. 병합 작품은 미다운로드 전체/개별 회차 다운로드.
-- 동기화 실행: 앱 시작 및 변경 시 자동, 수동 버튼 병행. 일반 필드는 최신 변경, 구조(병합/분리) 충돌은 사용자 확인.
+- 동기화 실행: 명시적인 수동 버튼만 사용 (2026-12-17 사용자 변경 확정, 자동 동기화 제외). 일반 필드는 최신 변경, 구조(병합/분리) 충돌은 사용자 확인.
 - 외부에서 같은 개인 Drive에 접근 가능해야 한다. 사용자 제한/서비스 공개 운영 정책은 **보류**. OAuth Production이 모든 Drive 데이터의 공개 공유를 뜻하지 않는다.
 
 ## 3. 단계별 진행상황
@@ -37,7 +37,7 @@ ATKO 서재와 ATPC 다운로드 목록을 양방향 동기화한다. 각 앱의
 | D ATKO 내부 연계 준비 | 구현 반영, 통합 검증 대기 | 로컬 snapshot·journal·outbox·구조 적용 및 복구 기반. 실제 Drive transport 미연결 |
 | E-1 Drive 연결 검증 | 사용자 성공 확인 | ATPC·ATKO 같은 테스트 폴더에 임의 JSON 작성/상대 파일 읽기 |
 | E-2 인증 지속 | 양쪽 구현 및 빌드 성공 | 재실행 인증 유지·자동 갱신·기기별 연결 해제. **실기기 재실행 테스트 결과 대기** |
-| F 실제 서재 동기화 | **미완료** | 최초 통합, 안전한 전송/수신 적용·중복 방지, 충돌 UI, 자동/수동 동기화 |
+| F 실제 서재 동기화 | **미완료** | 최초 통합, 안전한 전송/수신 적용·중복 방지, 충돌 UI, 수동 동기화 |
 
 ### ATPC 기존 UI/저장소 요구사항 (유지)
 
@@ -100,7 +100,7 @@ ATKO (app/src/main/java/eu/kanade/tachiyomi/ui/komora/atoon/):
 4. F-2 최초 통합 preview: 기존 ATKO 서재 + Main의 동기화 적격 ATPC 작품, 원본 ID 중복 제거, 병합 충돌 분리 표시, 사용자가 확인한 데이터만 적용. 기존 파일/목록 비파괴, 백업 및 복구 계획.
 5. F-3 일반 정보/멤버십/별점/선호 양방향 적용. 메타데이터만 있는 회차 표시 및 다운로드 연결. 파일 보존 목록 삭제, 로컬 파일 단독 삭제 처리.
 6. F-4 그룹 구조 이벤트 및 명시 충돌 해결 UI. 회차 순서/대표/별칭, 교차 기기 수정, 중단/재시작 복구, 충돌 양쪽 수렴.
-7. F-5 시작/변경 시 자동 동기화, 수동 버튼, 연결 상태·대기·오류/재시도·마지막 동기화 시간. 오프라인 후 복귀, 네트워크 장애, 중복 업로드, 2500개 데이터 성능 검증.
+7. F-5 수동 동기화만 유지, 연결 상태·대기·오류/재시도·마지막 동기화 시간. 오프라인 후 복귀, 네트워크 장애, 중복 업로드, 2500개 데이터 성능 검증.
 8. 최종 실사용 전 시나리오 테스트 및 승인. 필요 시 접근 사용자 범위/권한 정책을 별도로 결정.
 
 F의 세부 분할은 다음 구현을 위한 권장 순서이며 사용자 확정 사항은 2장의 요구사항을 기준으로 한다. 현재 실제 데이터 동기화 자동 활성화 금지.
@@ -147,12 +147,21 @@ F의 세부 분할은 다음 구현을 위한 권장 순서이며 사용자 확�
 - 기존 초기 서재 snapshot의 비지원 섹션(original, membership, group, standalone)은 baseline에 그대로 보존; 신규 작품/삭제/메타데이터·구조 변경 이력은 아직 전송하지 않음. 기준점 이후 등록 작품의 별점도 후속 멤버십 bridge 전까지 전송 보류. 미지원 이벤트가 수신되면 inbox 적용하지 않고 중단. 실제 데이터 자동 변경/자동 동기화는 활성화하지 않음.
 - PC LibrarySync.cs/SyncSettingsJournal.cs 및 Android AtoonSettingsJournal.kt/AtoonUserData.kt/AtoonDatabase.kt(11→12 migration). 기존 transport의 256 batch history, 256 KiB batch limit 및 수동 이벤트 단위 batch 사용은 이번 시험 단계 제한. 장기 운영 전 batching/compaction 필요. 기존 Android sync_state/outbox/inbox를 사용하며 settings clock은 revisions의 rating/preference 경로에 저장; 추후 구조 bridge는 구조 revision 경로와 분리해야 한다. PC도 baseline/outbox를 후속 대상과 연결할 것.
 - PC smoke에 baseline/변경 발생·ACK·중복 수신·반향 방지 검사, Android 순수 journal 테스트에 settings diff, 이름 표기 정규화, 최신 시각/숫자 seq 동률·기준점 비지원 영역 보존 검사 추가. 실제 CI 및 두 기기의 오프라인/재시작/동시 수정/회차 그룹 등록 검증 필요.
-- **남은 순서:** F-3b 원본 메타데이터/단편 이름/멤버십 신규 등록·삭제 및 tombstone을 위 기준점/저널에 통합, Android 양쪽 DB 원자성/복구, F-4 구조 변경 충돌 및 명시 처리, F-5 자동/오류/상태 UI. 이미지·ZIP·읽기 횟수·읽기 진도·다운로드 유무는 계속 기기별 운영.
+- **남은 순서:** F-3b 원본 메타데이터/단편 이름/멤버십 신규 등록·삭제 및 tombstone을 위 기준점/저널에 통합, Android 양쪽 DB 원자성/복구, F-4 구조 변경 충돌 및 명시 처리, F-5 오류/상태 UI (자동 동기화 제외). 이미지·ZIP·읽기 횟수·읽기 진도·다운로드 유무는 계속 기기별 운영.
 
 ## 13. F-3b-1 단편 신규 등록·삭제 수동 증분 동기화 (2026-12-17)
 
 - 기존 F-3a 기준점/연결 및 별점·선호 흐름 유지. 기존 "지금 동기화" 버튼에서 신규 단편 멤버십을 함께 처리한다. **양쪽 모두 이번 버전으로 업데이트한 후 사용** (기존 클라이언트는 새 이벤트 종류 수신 시 중단).
 - 신규 단편은 v1 original put(제목, 원본 URL/ID, 작가, 태그 및 있는 경우 표지 URL/페이지 수) → membership put(standalone) 순으로 별도 outbox 이벤트에 기록한다. 원본 메타데이터만 먼저 수신해도 서재 등록하지 않는다. 기존 로컬 원본은 보존하고 중복 등록/다른 그룹 충돌은 중단한다. 신규 단편의 별점은 멤버십 반영 후 대상에 포함된다.
 - 단편 서재 삭제는 membership put(removed)으로 전송. PC는 MAIN의 명시적 작품 삭제만 전송하고 경로 누락/불완전 원본 및 병합 변경을 삭제로 취급하지 않는다. ZIP은 보존하며 명시 삭제 marker 및 마지막 구조 revision으로 MAIN 재스캔 시 삭제된 원본 ID의 복제/이름 변경 ZIP도 자동 재등록하지 않는다. ATKO는 단편 favorite 해제만 수행하고 원본/회차/다운로드 삭제 없음. 구조 이벤트는 예상 revision 비교 및 inbox 멱등 처리, Android는 기존 common DB merge 복구 저널을 이용한다. 구조 충돌 시 자동 덮어쓰기 않고 스트림에서 중단한다.
-- 기존 작품의 원본 메타데이터 수정, 단편 사용자 지정 제목·회차 별칭, 병합 및 그룹 구조 변화는 이번 단계에서 전송하지 않는다. PC/ATKO 공통 원본 metadata patch 및 단편 custom, F-4 병합·분리·순서·대표/별칭 및 충돌 해결, F-5 자동 실행/UI/장기 batching은 남는다. 기존 평가 이력 및 실제 이미지/ZIP/읽기 횟수·진도/파일 위치는 기기별 보존한다.
+- 기존 작품의 원본 메타데이터 수정, 단편 사용자 지정 제목·회차 별칭, 병합 및 그룹 구조 변화는 이번 단계에서 전송하지 않는다. PC/ATKO 공통 원본 metadata patch 및 단편 custom, F-4 병합·분리·순서·대표/별칭 및 충돌 해결, F-5 수동 상태 UI/장기 batching은 남는다. 기존 평가 이력 및 실제 이미지/ZIP/읽기 횟수·진도/파일 위치는 기기별 보존한다.
 - PC smoke 신규 로컬/원격 등록, 메타데이터 단독 수신, 삭제 및 반향 방지; Android 순수 journal 등록·삭제 revision 테스트 추가. 현 작업 환경은 전체 체크아웃/SDK 및 dotnet·Gradle이 없어 로컬 빌드/Spotless 수행 불가; CI와 실기기 시험 필요. 이전 F-3a CI ATPC #54 / ATKO #194 성공 확인. 실제 기기의 양방향 단편 등록, 삭제 후 ZIP 재스캔, 동시 등록/삭제 및 재실행 시험은 아직 미확인.
+
+## 14. F-3b-2 단편 메타데이터/사용자 이름 증분 동기화 (2026-12-17)
+
+- 사용자 확인 및 GitHub Actions ATPC #55 / ATKO #195 성공. **이번 사용자 확정 변경: 자동 동기화 제외.** 앱 시작/변경/재연결 때 예약 실행하지 않고 명시적 "지금 동기화"만 사용. OAuth 인증 갱신과 로컬 캐시/복구는 그대로 유지.
+- 양쪽 기준점에 동일하게 존재하고 현재도 단편인 원본에 한해 v1 original patch 및 standalone patch를 필드별 이벤트로 전송한다. 제목, 원본 URL, 작가/태그(알려진 비어 있지 않은 목록), 썸네일 URL 및 확인된 페이지 수(1~5000), 사용자가 지정한 작품명/회차명(또는 null로 복원). 원본 ID는 불변. 미확인/누락 메타데이터는 삭제 명령으로 보지 않는다. PC 수동 정보 수정은 단편 chapter_origin에도 반영하며 원본 정보와 사용자 이름을 분리한다. 필드별 UTC/writer/seq LWW clock 및 현지 표현 기준점 재기록으로 다른 필드 동시 수정과 반향을 방지한다.
+- Android AtoonSyncMetadata: 기존 복구 저널에 sync-metadata/local-metadata를 추가해 native 작품 제목/표지 → Atoon 캐시 및 alias/inbox/revision을 복구 가능하도록 적용. 페이지 수 변경은 동기 커밋. 서재 소속/회차 ID/파일에는 손대지 않는다. Android 작품 상세의 이름 편집에서 두 사용자 이름을 따로 수정하거나 공란으로 원본 복원 가능; 회차 별칭은 상세 표시용이며 네이티브 다운로드 경로를 바꾸지 않는다. 원본 작가/태그는 Atoon 캐시와 전용 상세에 반영한다.
+- 이번 활성 범위는 단편만이며 병합된 원본 및 그룹의 메타데이터/구조 변화는 F-4에서 다룬다. 미확인 목록/페이지/표지 삭제는 지원하지 않으며 빈 목록의 의미(명시적 제거 vs 미수집)는 추후 별도 정의 필요. 이전 버전은 patch를 받을 수 없으므로 양쪽 업데이트 후 수동 실행.
+- PC smoke에 metadata/custom patch, 중복 무시, 반향, 원래 제목 복원 및 로컬 이름 이벤트 검증 추가. Android 순수 journal 필드 분리·누락 정보 보존·반향 테스트 추가. 로컬에는 전체 소스/Android SDK/Gradle/.NET이 없어 컴파일/Spotless는 수행 불가; CI 및 실기기 검증 필요.
+- **남은 순서:** F-4 그룹 병합·분리/정렬/대표/회차 별칭 및 그룹 메타데이터, 구조 충돌 표시 및 수동 해결; F-5 수동 동기화 상태/오류/재시도/마지막 성공 시각, 대량 이벤트 batching/compaction 및 장기 검증. 자동 동기화 제품 범위에서 제외. 이미지/ZIP 및 읽기 기록/진도/다운로드 상태는 계속 기기별 운영.

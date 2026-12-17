@@ -179,15 +179,18 @@ internal class AtoonRepository private constructor(private val context: Context)
 
     fun knownPageCount(id: String): Int? = pageCountPrefs.getInt(id, 0).takeIf { it > 0 }
 
+    // KMK -->
     @Synchronized
-    fun rememberPageCount(id: String, count: Int) {
-        if (count !in 1..5000 || knownPageCount(id) == count) return
+    fun rememberPageCount(id: String, count: Int, durable: Boolean = false) {
+        if (count !in 1..5000 || (!durable && knownPageCount(id) == count)) return
         val editor = pageCountPrefs.edit()
-        if (pageCountPrefs.all.size >= 2000 && !pageCountPrefs.contains(id)) editor.clear()
-        editor.putInt(id, count).apply()
+        if (!durable && pageCountPrefs.all.size >= 2000 && !pageCountPrefs.contains(id)) editor.clear()
+        editor.putInt(id, count)
+        if (durable) check(editor.commit()) else editor.apply()
         pageCounts.value = (pageCounts.value + (id to count)).entries.toList().takeLast(500).associate { it.key to it.value }
     }
 
+    // KMK <--
     private val countLookupLock = Mutex()
     private val countAttempts = object : LinkedHashMap<String, Long>(128, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean = size > 128
@@ -340,3 +343,4 @@ internal class AtoonRepository private constructor(private val context: Context)
         }
     }
 }
+

@@ -311,6 +311,14 @@ internal object AtoonUserData {
             clocks[j.path(change)] = event.getValue("eventId")
             baseline = j.setStandalone(baseline, key, change.getValue("value").jsonObject)
         }
+        for (change in j.metadataChanges(baseline, captured)) {
+            val path = j.metadataPath(change)
+            val at = db.manualEditTime(path) ?: java.time.Instant.now().toString()
+            val event = j.event(state.writer, state.next + events.size, AtoonSettingsJournal.causalTime(at, clocks[path]), false, listOf(change), JsonObject(emptyMap()))
+            queue(event)
+            clocks[path] = AtoonSettingsJournal.clock(event)
+            baseline = j.applyMetadata(baseline, change)
+        }
         val current = AtoonSettingsJournal.scope(baseline, captured)
         for (change in AtoonSettingsJournal.diff(baseline, current)) {
             val path = j.path(change)
@@ -356,12 +364,12 @@ internal object AtoonUserData {
         // KMK -->
         val captured = j.parse(AtoonSyncSnapshot.capture(context, db).toString())
         val current = AtoonSettingsJournal.scope(baseline, captured)
-        check(j.standaloneChanges(baseline, captured).isEmpty() && AtoonSettingsJournal.diff(baseline, current).isEmpty()) {
+        check(j.standaloneChanges(baseline, captured).isEmpty() && j.metadataChanges(baseline, captured).isEmpty() && AtoonSettingsJournal.diff(baseline, current).isEmpty()) {
             "동기화 도중 정보가 변경되었습니다. 다시 실행하세요."
         }
         val clocks = j.parse(state.revisions).toMutableMap()
         val changes = event.getValue("changes").jsonArray.map { it.jsonObject }
-        if (j.str(event, "kind") == "structure" || changes.any { j.str(it, "entity") == "original" }) {
+        if (j.str(event, "kind") == "structure" || changes.any { j.str(it, "entity") in listOf("original", "standalone") }) {
             val change = changes.single()
             val key = j.str(change, "key")
             val entity = j.str(change, "entity")
@@ -373,18 +381,49 @@ internal object AtoonUserData {
                 db.finishManualEvent(state, id, event.toString(), target.toString(), JsonObject(clocks).toString()) {}
                 return true
             }
+            if (entity in listOf("original", "standalone") && j.str(event, "kind") == "data" && j.str(change, "op") == "patch") {
+                require(captured["pending"]?.jsonArray?.isEmpty() == true &&
+                    j.memberState(baseline, key) == "standalone" && j.memberState(captured, key) == "standalone") { "단편 메타데이터 대상 충돌" }
+                val path = j.metadataPath(change)
+                if (!AtoonSettingsJournal.newer(event, clocks[path])) {
+                    db.finishManualEvent(state, id, event.toString(), baseline.toString(), JsonObject(clocks).toString()) {}
+                    return true
+                }
+                val updated = j.applyMetadata(captured, change)
+                val info = j.section(updated, "original").getValue(key).jsonObject
+                val comic = manualComic(context, key, info)
+                clocks[path] = AtoonSettingsJournal.clock(event)
+                AtoonSyncMetadata.apply(db, state, event, captured, updated, comic, JsonObject(clocks))
+                return true
+            }
             require(entity == "membership" && j.str(event, "kind") == "structure")
             val value = change.getValue("value").jsonObject
             val desired = j.str(value, "state")
             val old = j.memberState(baseline, key)
             require(captured["pending"]?.jsonArray?.isEmpty() == true && j.memberState(captured, key) == old) { "로컬 서재 구조 충돌" }
             val planned = j.planStructure(baseline, event, JsonObject(clocks))
-            val target = j.setStandalone(planned, key, value)
+            var target = j.setStandalone(planned, key, value)
             if (desired == "standalone" && old == null) {
                 val comic = manualComic(context, key, j.section(baseline, "original").getValue(key).jsonObject)
                 val manga = prepareInitialOriginal(context, comic)
                 check(!manga.favorite)
                 comic.pageCount?.let { AtoonRepository.get(context).rememberPageCount(manga.url, it) }
+                // A retained local cache can differ from the wire catalogue. Record its real projection
+                // now so the next peer event is not blocked by an immediate metadata echo.
+                val cached = db.comics(listOf(manga.url)).single()
+                val info = mutableMapOf<String, kotlinx.serialization.json.JsonElement>(
+                    "title" to j.text(cached.title), "sourceUrl" to j.text(cached.detailUrl),
+                    "authors" to kotlinx.serialization.json.JsonArray(cached.authors.map(j::text)),
+                    "tags" to kotlinx.serialization.json.JsonArray(cached.tags.map(j::text)),
+                    "language" to j.text(cached.language), "category" to j.text(cached.category),
+                )
+                cached.coverUrl?.let { info["thumbnailUrl"] = j.text(it) }
+                AtoonRepository.get(context).knownPageCount(manga.url)?.let { info["pageCount"] = JsonPrimitive(it) }
+                val custom = j.objectOf(
+                    "titleOverride" to (manga.title.takeIf { it != cached.title }?.let(j::text) ?: kotlinx.serialization.json.JsonNull),
+                    "chapterAlias" to (db.aliases(manga.id)[manga.url]?.let(j::text) ?: kotlinx.serialization.json.JsonNull),
+                )
+                target = j.setSection(j.setSection(target, "original", key, JsonObject(info)), "standalone", key, custom)
             } else require(desired == "removed" && old == "standalone") { "병합 또는 동시 서재 변경 충돌" }
             AtoonSyncStructure.apply(db, baseline, target, event, j.updateRevisions(JsonObject(clocks), event))
             return true
@@ -596,6 +635,13 @@ internal object AtoonUserData {
         mangaWorks.value = AtoonLibraryRepository.workStats(db)
         group
     } }
+    // KMK -->
+    suspend fun editStandaloneNames(context: Context, mangaId: Long, title: String, alias: String) = withContext(Dispatchers.IO) { lock.withLock {
+        val db = AtoonRepository.get(context).db
+        AtoonMergeService.recover(db)
+        AtoonSyncMetadata.editNames(db, mangaId, title, alias)
+    } }
+    // KMK <--
     suspend fun editGroup(context: Context, groupId: Long, title: String, cover: Long?, order: List<Long>, detached: Map<Long, Boolean>, aliases: Map<String, String>): Boolean = withContext(Dispatchers.IO) { lock.withLock {
         val db = AtoonRepository.get(context).db
         AtoonMergeService.recover(db)

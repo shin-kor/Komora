@@ -16,6 +16,12 @@ internal object AtoonMergeService {
     suspend fun recover(db: AtoonDatabase) {
         val raw = db.pendingMerge() ?: return
         val plan = JSONObject(raw)
+        // KMK -->
+        if (plan.optString("kind") in listOf("sync-metadata", "local-metadata")) {
+            AtoonSyncMetadata.recover(db, AtoonSyncJournal.parse(raw))
+            return
+        }
+        // KMK <--
         if (plan.optString("kind") == "sync-structure") {
             AtoonSyncStructure.recover(db, AtoonSyncJournal.parse(raw))
             return
@@ -235,4 +241,5 @@ internal object AtoonMergeService {
         !dissolve
     }
 }
+
 
