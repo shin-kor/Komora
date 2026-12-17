@@ -6,16 +6,21 @@ import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -27,6 +32,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -34,8 +40,8 @@ import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.AuthorizationResult
-import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.auth.api.identity.ClearTokenRequest
+import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.Scope
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.util.Screen
@@ -45,6 +51,32 @@ import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.i18n.kmk.KMR
 import tachiyomi.presentation.core.components.material.Scaffold
 import java.util.concurrent.atomic.AtomicBoolean
+
+// KMK -->
+@Composable
+private fun SyncSection(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+            content()
+        }
+    }
+}
+
+@Composable
+private fun SyncCount(title: String, count: Int, modifier: Modifier = Modifier) {
+    Card(modifier = modifier, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+        Column(
+            Modifier.fillMaxWidth().padding(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(title, style = MaterialTheme.typography.labelMedium)
+            Text(count.toString(), style = MaterialTheme.typography.headlineSmall)
+        }
+    }
+}
+// KMK <--
 
 internal class AtoonDriveProbeScreen : Screen() {
     @Composable
@@ -74,7 +106,7 @@ internal class AtoonDriveProbeScreen : Screen() {
         // KMK <--
         var enabled by remember { mutableStateOf(prefs.getBoolean("auth-enabled", false)) }
         var busy by remember { mutableStateOf(false) }
-        var message by remember { mutableStateOf("Google 인증 필요") }
+        var message by remember { mutableStateOf(context.stringResource(KMR.strings.komora_sync_ui_auth_needed)) }
         val active = remember { AtomicBoolean(true) }
         DisposableEffect(Unit) {
             active.set(true)
@@ -175,10 +207,7 @@ internal class AtoonDriveProbeScreen : Screen() {
                         message = if (overview == null) {
                             context.stringResource(KMR.strings.komora_sync_preview_wait)
                         } else {
-                            context.stringResource(KMR.strings.komora_sync_preview_result, overview.pcOnly.size, overview.androidOnly.size,
-                                overview.shared.size, overview.structureConflicts.size, overview.metadataDifferences.size, overview.pcPending, overview.androidPending) +
-                                if (overview.structureConflicts.isEmpty()) "" else "\n" +
-                                    context.stringResource(KMR.strings.komora_sync_preview_conflicts, overview.structureConflicts.take(20).joinToString(", "))
+                            context.stringResource(KMR.strings.komora_sync_ui_preview_ready)
                         }
                     }
                     // KMK <--
@@ -267,46 +296,42 @@ internal class AtoonDriveProbeScreen : Screen() {
 
         Scaffold(topBar = { AppBar(title = context.stringResource(KMR.strings.komora_sync_settings_title), navigateUp = { navigator.pop() }) }) { padding ->
             Column(Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(enabled = loaded && !busy, onClick = { authorize(interactive = true) }) { Text(context.stringResource(KMR.strings.komora_sync_auth)) }
-                HorizontalDivider()
-                if (pinned == null) {
-                    Text(context.stringResource(KMR.strings.komora_sync_preview_title))
-                    Text(context.stringResource(KMR.strings.komora_sync_preview_consent))
-                }
-                OutlinedTextField(value = syncCode, onValueChange = {
-                    syncCode = it
-                    approved = null
-                    imported = importedFor(it)
-                }, modifier = Modifier.fillMaxWidth(), readOnly = pinned != null,
-                    enabled = loaded && !busy, label = { Text(context.stringResource(KMR.strings.komora_sync_preview_code)) }, singleLine = true)
-                if (pinned == null) {
-                    Button(enabled = loaded && !busy && enabled && syncCode.isNotBlank(), onClick = {
-                        authorize(interactive = false, preview = true)
-                    }) { Text(context.stringResource(KMR.strings.komora_sync_preview_start)) }
-                    if (!imported) {
-                        Button(enabled = loaded && !busy && enabled && approved != null && approvedCode == syncCode.trim(), onClick = {
-                            confirmApply = true
-                        }) { Text(context.stringResource(KMR.strings.komora_sync_initial_apply)) }
+                SyncSection(
+                    context.stringResource(
+                        if (pinned != null) KMR.strings.komora_sync_ui_ready else KMR.strings.komora_sync_ui_initial,
+                    ),
+                ) {
+                    Text(
+                        context.stringResource(KMR.strings.komora_sync_ui_policy),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    if (pinned != null) {
+                        Text(context.stringResource(KMR.strings.komora_sync_connected))
+                        Text(
+                            if (lastSuccess == 0L) context.stringResource(KMR.strings.komora_sync_no_success)
+                            else context.stringResource(KMR.strings.komora_sync_last_success, java.text.DateFormat.getDateTimeInstance().format(java.util.Date(lastSuccess))),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Button(
+                            enabled = loaded && !busy && enabled,
+                            onClick = {
+                                approvalToken = null
+                                authorize(interactive = false, manual = true)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text(context.stringResource(KMR.strings.komora_sync_manual_start)) }
                     }
-                    Text(context.stringResource(KMR.strings.komora_sync_manual_explanation))
-                    Button(enabled = loaded && !busy && enabled && imported && syncCode.isNotBlank(), onClick = {
-                        authorize(interactive = false, manual = true)
-                    }) { Text(context.stringResource(KMR.strings.komora_sync_setup)) }
-                } else {
-                    Text(context.stringResource(KMR.strings.komora_sync_connected))
-                    Text(if (lastSuccess == 0L) context.stringResource(KMR.strings.komora_sync_no_success)
-                        else context.stringResource(KMR.strings.komora_sync_last_success, java.text.DateFormat.getDateTimeInstance().format(java.util.Date(lastSuccess))))
-                    Button(enabled = loaded && !busy && enabled, onClick = {
-                        approvalToken = null
-                        authorize(interactive = false, manual = true)
-                    }) { Text(context.stringResource(KMR.strings.komora_sync_manual_start)) }
+                    if (busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    Text(message, style = MaterialTheme.typography.bodyMedium)
                 }
                 conflict?.let { blocked ->
-                    Text(blocked.message.orEmpty().take(6000))
-                    Text(context.stringResource(if (blocked.mode == "blocked") KMR.strings.komora_sync_conflict_blocked else if (blocked.mode == "pc-existing") KMR.strings.komora_sync_conflict_pc_existing else if (blocked.mode == "pc-overlap") KMR.strings.komora_sync_conflict_pc_overlap else if (blocked.mode == "pc-merge") KMR.strings.komora_sync_conflict_pc_merge else if (blocked.mode == "pc") KMR.strings.komora_sync_conflict_pc else KMR.strings.komora_sync_conflict_same))
-                    if (blocked.mode != "blocked") {
-                        Button(enabled = !busy && enabled, onClick = { confirmConflict = true }) {
-                            Text(context.stringResource(KMR.strings.komora_sync_conflict_confirm))
+                    SyncSection(context.stringResource(KMR.strings.komora_sync_conflict_title)) {
+                        Text(blocked.message.orEmpty().take(6000), color = MaterialTheme.colorScheme.error)
+                        Text(context.stringResource(if (blocked.mode == "blocked") KMR.strings.komora_sync_conflict_blocked else if (blocked.mode == "pc-existing") KMR.strings.komora_sync_conflict_pc_existing else if (blocked.mode == "pc-overlap") KMR.strings.komora_sync_conflict_pc_overlap else if (blocked.mode == "pc-merge") KMR.strings.komora_sync_conflict_pc_merge else if (blocked.mode == "pc") KMR.strings.komora_sync_conflict_pc else KMR.strings.komora_sync_conflict_same))
+                        if (blocked.mode != "blocked") {
+                            Button(enabled = !busy && enabled, onClick = { confirmConflict = true }) {
+                                Text(context.stringResource(KMR.strings.komora_sync_conflict_confirm))
+                            }
                         }
                     }
                     if (confirmConflict) {
@@ -327,6 +352,108 @@ internal class AtoonDriveProbeScreen : Screen() {
                         )
                     }
                 }
+                SyncSection(context.stringResource(KMR.strings.komora_sync_ui_account)) {
+                    Text(
+                        context.stringResource(if (enabled) KMR.strings.komora_sync_auth_ready else KMR.strings.komora_sync_ui_auth_needed),
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    if (enabled) {
+                        OutlinedButton(enabled = loaded && !busy, onClick = { authorize(interactive = true) }, modifier = Modifier.fillMaxWidth()) {
+                            Text(context.stringResource(KMR.strings.komora_sync_auth))
+                        }
+                    } else {
+                        Button(enabled = loaded && !busy, onClick = { authorize(interactive = true) }, modifier = Modifier.fillMaxWidth()) {
+                            Text(context.stringResource(KMR.strings.komora_sync_auth))
+                        }
+                    }
+                    TextButton(enabled = !busy && enabled, onClick = {
+                        prefs.edit().remove("auth-enabled").remove("account").apply()
+                        approvalToken = null
+                        enabled = false
+                        approved = null
+                        message = "이 기기의 연결 설정 제거 완료. Google 계정 전체 권한은 유지됩니다."
+                    }) { Text(context.stringResource(KMR.strings.komora_sync_ui_unlink)) }
+                }
+                SyncSection(context.stringResource(KMR.strings.komora_sync_ui_binding)) {
+                    OutlinedTextField(
+                        value = syncCode,
+                        onValueChange = {
+                            syncCode = it
+                            approved = null
+                            imported = importedFor(it)
+                            message = context.stringResource(if (enabled) KMR.strings.komora_sync_auth_ready else KMR.strings.komora_sync_ui_auth_needed)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        readOnly = pinned != null,
+                        enabled = loaded && !busy,
+                        label = { Text(context.stringResource(KMR.strings.komora_sync_preview_code)) },
+                        singleLine = true,
+                    )
+                }
+                if (pinned == null) {
+                    SyncSection(context.stringResource(KMR.strings.komora_sync_preview_title)) {
+                        Text(
+                            context.stringResource(
+                                when {
+                                    imported -> KMR.strings.komora_sync_ui_step_setup
+                                    approved != null -> KMR.strings.komora_sync_ui_step_apply
+                                    else -> KMR.strings.komora_sync_ui_step_preview
+                                },
+                            ),
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        Text(context.stringResource(KMR.strings.komora_sync_preview_consent), style = MaterialTheme.typography.bodySmall)
+                        if (approved == null && !imported) {
+                            Button(
+                                enabled = loaded && !busy && enabled && syncCode.isNotBlank(),
+                                onClick = { authorize(interactive = false, preview = true) },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text(context.stringResource(KMR.strings.komora_sync_preview_start)) }
+                        } else {
+                            OutlinedButton(
+                                enabled = loaded && !busy && enabled && syncCode.isNotBlank(),
+                                onClick = { authorize(interactive = false, preview = true) },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text(context.stringResource(KMR.strings.komora_sync_preview_start)) }
+                        }
+                        approved?.overview?.let { overview ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                SyncCount(context.stringResource(KMR.strings.komora_sync_ui_pc), overview.pcOnly.size, Modifier.weight(1f))
+                                SyncCount(context.stringResource(KMR.strings.komora_sync_ui_mobile), overview.androidOnly.size, Modifier.weight(1f))
+                                SyncCount(context.stringResource(KMR.strings.komora_sync_ui_shared), overview.shared.size, Modifier.weight(1f))
+                            }
+                            Text(
+                                context.stringResource(
+                                    KMR.strings.komora_sync_ui_preview_details,
+                                    overview.structureConflicts.size,
+                                    overview.metadataDifferences.size,
+                                    overview.pcPending,
+                                    overview.androidPending,
+                                ),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            if (overview.structureConflicts.isNotEmpty()) {
+                                Text(
+                                    context.stringResource(KMR.strings.komora_sync_preview_conflicts, overview.structureConflicts.take(20).joinToString(", ")),
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
+                        if (!imported) {
+                            Button(
+                                enabled = loaded && !busy && enabled && approved != null && approvedCode == syncCode.trim(),
+                                onClick = { confirmApply = true },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text(context.stringResource(KMR.strings.komora_sync_initial_apply)) }
+                        }
+                        Text(context.stringResource(KMR.strings.komora_sync_manual_explanation), style = MaterialTheme.typography.bodySmall)
+                        Button(
+                            enabled = loaded && !busy && enabled && imported && syncCode.isNotBlank(),
+                            onClick = { authorize(interactive = false, manual = true) },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text(context.stringResource(KMR.strings.komora_sync_setup)) }
+                    }
+                }
                 if (confirmApply) {
                     AlertDialog(
                         onDismissRequest = { confirmApply = false },
@@ -343,20 +470,8 @@ internal class AtoonDriveProbeScreen : Screen() {
                         },
                     )
                 }
-                TextButton(enabled = !busy && enabled, onClick = {
-                    prefs.edit().remove("auth-enabled").remove("account").apply()
-                    approvalToken = null
-                    enabled = false
-                    approved = null
-                    message = "이 기기의 연결 설정 제거 완료. Google 계정 전체 권한은 유지됩니다."
-                }) { Text("이 기기 인증 정보 제거") }
-                if (busy) CircularProgressIndicator()
-                Text(message)
             }
         }
         // KMK <--
     }
 }
-
-
-
