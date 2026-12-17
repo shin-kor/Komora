@@ -178,3 +178,14 @@ F의 세부 분할은 다음 구현을 위한 권장 순서이며 사용자 확�
 - PC startup smoke에 그룹 재정렬/별칭/대표, grouped original patch, stale revision, 분리, chapter ID 보존, 로컬 병합 및 신규 그룹 원본 등록 순서, 명시 그룹 삭제 시험 추가. Android 순수 journal에 그룹 이벤트/분리/중복 revision 시험 추가. 전체 SDK/Gradle/.NET이 없는 현 환경에서 실제 컴파일/Spotless는 실행 불가; 양쪽 CI 및 실제 장치에서 테스트 필요. **두 프로젝트 모두 업데이트한 후 동기화**. 다운받은 회차의 파일 보존/중복 방지와 연결 재실행은 사용자 검증 필요.
 - 다음 작업 F-4b 충돌 해결 UI/안전한 재시도·양쪽 수렴, F-5 수동 동기화 UI(ATKO 포함) 및 장기 운영 batching/compaction/실사용 테스트. 이미지, ZIP, 진도, 다운로드 상태, 열람 횟수의 동기화 및 자동 동기화는 제외.
 
+
+
+## 17. F-4b 부분 / F-5 수동 운영 UI 및 전송 효율 개선 (2026-12-17)
+
+- 직전 ATPC #59 및 Komora #198 CI 성공. 사용자 사정으로 실제 기기 테스트는 보류하고 개발 지속; CI 통과와 실제 데이터 검증을 구분한다. 자동 동기화는 계속 제외.
+- F-4b: 양쪽에서 revision 충돌 시 이벤트 경로 및 현재/수신 그룹 이름·대표·구성·별칭을 보여준다. 대상 구조가 이미 동일하면 명시 승인 후 DB에 이력만 적용하고 동등 revision alias를 기록한다. 후속 expected revision은 해당 alias도 허용하되 실제 다음 구조 변경에서는 alias를 지운다. 서로 다른 제목/순서/대표/별칭 충돌 중 동일 그룹 UUID·동일 회차 구성이고 로컬 revision이 자기 writer의 것인 단일 group put에 한해, 양쪽이 명시적으로 PC 우선 승인하면 PC revision으로 수렴한다. PC는 상대 변경을 승인 후 수신 처리하고 모바일은 PC 이벤트를 기존 복구 journal로 적용한다. 승인 토큰은 이벤트·현재 기준점·revision·모드에 묶어 상태가 변경되면 재확인한다. 서로 다른 병합/분리/원본 소속, UUID가 다른 병합 충돌 및 복합 구조 변경은 계속 차단하며 임의 skip/삭제/덮어쓰기 금지. 일반적인 소속 충돌 해결 프로토콜은 후속 F-4b 잔여 범위다.
+- F-5 ATKO: 연결 테스트 폴더/임의 JSON 테스트 영역 제거, Google Drive 동기화 설정에서 인증·운영 코드·최초 통합·기준점 설정을 관리. 등록 후 DB 고정 연결을 우선하고 최초 통합 메뉴를 숨긴다. 명시적 지금 동기화, 오류·충돌 안내, 마지막 성공 시각 로컬 저장. 진입 시 자동 동기화/인증 실행하지 않는다. ATPC의 기존 클라우드 즉시 동기화 유지.
+- F-5 전송: 이미 전송 큐에 저장된 불변 batch 범위를 재조합하지 않고 신규 연속 이벤트만 최대 128건/256 KiB JSON으로 묶는다. 기존 큐와 겹치는 seq는 원문 동등성 확인 후 재사용. 원격 파일 목록은 이름의 writer/숫자 first seq 기준 정렬한 후 한 파일씩 검증·ACK/staging하므로 기존 256개 batch 메모리 제한 제거. Drive 파일 ID/name/version을 정확히 재검증한 경우에만 동일 버전 파일 본문 재다운로드 생략. Android transport DB v1→v2는 verified_file 테이블만 추가하고 기존 큐/인박스 유지. 적용 inbox의 연속 커서를 이용하여 수신 이벤트도 최대 128개씩 읽고 중단 위치부터 처리한다. 공통 v1 wire schema/namespace 및 기존 인증·DB 기준점 유지. Drive 원본 파일 삭제/압축 통합은 하지 않음.
+- PC smoke에 revision 충돌 승인/alias 기반 후속 적용, 동일 그룹 PC 우선, 커서·batch packing·부분 큐 재시도·version 캐시 검증을 추가. Android 순수 journal 테스트에 alias 폐기/packing 검증 추가. 로컬 SDK/.NET/Gradle wrapper 부재로 실제 컴파일/Spotless/장치 검증 불가; 양쪽 CI 요청 및 사용 가능한 때에 실기기 검증. 최신 양쪽 버전 사용 권장.
+- 잔여: 서로 다른 membership/group UUID를 포함하는 구조 충돌에 대한 양쪽 승인 기반 비파괴적 수렴, Drive 장기 history 10,000개 목록 안전 상한 및 단일 대형 구조 이벤트 분할/양쪽 ACK 기반 compaction, 데이터/네트워크 장애·재시작·대량 실기기 테스트. 이전 preview 파일/JSON 이력은 보존한다. 사용자 확정 독립 항목(이미지/ZIP/파일 경로·읽기 진도·횟수/다운로드 상태) 및 자동 동기화는 개발 대상 아님.
+

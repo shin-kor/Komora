@@ -26,6 +26,8 @@ import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.util.Screen
+import tachiyomi.core.common.i18n.stringResource
+import tachiyomi.i18n.kmk.KMR
 import tachiyomi.presentation.core.components.material.Scaffold
 
 internal class AtoonSettingsScreen : Screen() {
@@ -84,7 +86,9 @@ internal class AtoonSettingsScreen : Screen() {
                 TextButton(onClick = { navigator.push(AtoonPreferencesScreen("artist")) }) { Text("선호 작가 관리") }
                 TextButton(onClick = { navigator.push(AtoonPreferencesScreen("tag")) }) { Text("선호 태그 관리") }
                 TextButton(onClick = { navigator.push(AtoonTagDatabaseScreen()) }) { Text("수집된 전체 태그") }
-                TextButton(onClick = { navigator.push(AtoonDriveProbeScreen()) }) { Text("Google Drive 연결 테스트") }
+                // KMK -->
+                TextButton(onClick = { navigator.push(AtoonDriveProbeScreen()) }) { Text(context.stringResource(KMR.strings.komora_sync_settings_title)) }
+                // KMK <--
                 Text("저장 공간", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
                 ListItem(
                     headlineContent = { Text("이미지 캐시 관리") },
@@ -95,4 +99,5 @@ internal class AtoonSettingsScreen : Screen() {
         }
     }
 }
+
 

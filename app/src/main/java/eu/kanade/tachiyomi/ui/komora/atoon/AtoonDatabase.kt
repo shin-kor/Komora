@@ -151,6 +151,20 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
     fun syncInbox(id: String): String? = readableDatabase.rawQuery("SELECT payload FROM sync_inbox WHERE event_id=?", arrayOf(id)).use {
         if (it.moveToFirst()) it.getString(0) else null
     }
+    // KMK -->
+    fun appliedThrough(peer: String): Long {
+        val prefix = "$peer:"
+        return readableDatabase.rawQuery(
+            "SELECT COUNT(*),COALESCE(MAX(CAST(substr(event_id,?) AS INTEGER)),0) FROM sync_inbox WHERE event_id LIKE ?",
+            arrayOf((prefix.length + 1).toString(), "$prefix%"),
+        ).use {
+            check(it.moveToFirst())
+            val last = it.getLong(1)
+            if (it.getLong(0) == last) last else 0L
+        }
+    }
+    // KMK <--
+
     fun syncConflict(id: String, event: String, reason: String) {
         writableDatabase.insertWithOnConflict("sync_conflict", null, ContentValues().apply {
             put("event_id", id); put("payload", event); put("reason", reason)
@@ -569,5 +583,6 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
     }
     fun removeCache(key: String) { writableDatabase.delete("cache", "key=?", arrayOf(key)) }
 }
+
 
 

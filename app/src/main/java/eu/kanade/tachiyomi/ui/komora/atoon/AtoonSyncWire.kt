@@ -128,6 +128,24 @@ internal object AtoonSyncWire {
         )
         return parse(payload.toString(), namespace)
     }
+    // KMK -->
+    fun pack(namespace: String, source: String, writer: String, events: List<JsonObject>): List<Batch> = buildList {
+        val chunk = mutableListOf<JsonObject>()
+        var bytes = 0
+        for (event in events) {
+            val size = event.toString().toByteArray(Charsets.UTF_8).size + 1
+            if (chunk.isNotEmpty() && (chunk.size >= MAX_EVENTS || bytes + size > MAX_BYTES - 1024)) {
+                add(create(namespace, source, writer, chunk.toList()))
+                chunk.clear()
+                bytes = 0
+            }
+            chunk.add(event)
+            bytes += size
+        }
+        if (chunk.isNotEmpty()) add(create(namespace, source, writer, chunk.toList()))
+    }
+    // KMK <--
+
     fun validatePreview(snapshot: JsonObject, source: String) {
         val sections = setOf("original", "membership", "group", "standalone", "rating", "preference")
         require(snapshot.keys == sections + setOf("schemaVersion", "source", "pending") &&
@@ -153,3 +171,4 @@ internal object AtoonSyncWire {
     }
 }
 // KMK <--
+

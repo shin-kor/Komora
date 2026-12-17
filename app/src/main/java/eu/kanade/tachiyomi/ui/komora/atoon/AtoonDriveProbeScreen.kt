@@ -54,13 +54,23 @@ internal class AtoonDriveProbeScreen : Screen() {
         val prefs = remember { context.getSharedPreferences("atoon-drive-test", Context.MODE_PRIVATE) }
         val scope = rememberCoroutineScope()
         val client = remember { Identity.getAuthorizationClient(context) }
-        var folder by remember { mutableStateOf(prefs.getString("folder", "").orEmpty()) }
         // KMK -->
         val previewPrefs = remember { context.getSharedPreferences("atoon-sync-preview-v1", Context.MODE_PRIVATE) }
         var syncCode by remember { mutableStateOf(previewPrefs.getString("binding", "").orEmpty()) }
         var approved by remember { mutableStateOf<AtoonInitialPreview.Exchange?>(null) }
         var approvedCode by remember { mutableStateOf("") }
         var confirmApply by remember { mutableStateOf(false) }
+        var pinned by remember { mutableStateOf<AtoonDatabase.ManualBinding?>(null) }
+        var loaded by remember { mutableStateOf(false) }
+        var imported by remember { mutableStateOf(false) }
+        var lastSuccess by remember { mutableStateOf(previewPrefs.getLong("last-success", 0L)) }
+        var conflict by remember { mutableStateOf<AtoonStructureConflict?>(null) }
+        var confirmConflict by remember { mutableStateOf(false) }
+        var approvalToken by remember { mutableStateOf<String?>(null) }
+        fun importedFor(code: String): Boolean = runCatching {
+            val binding = AtoonPreviewPacket.binding(code)
+            context.getSharedPreferences("atoon-sync-initial-import-v1", Context.MODE_PRIVATE).getBoolean(binding.namespace, false)
+        }.getOrDefault(false)
         // KMK <--
         var enabled by remember { mutableStateOf(prefs.getBoolean("auth-enabled", false)) }
         var busy by remember { mutableStateOf(false) }
@@ -77,7 +87,7 @@ internal class AtoonDriveProbeScreen : Screen() {
         }
 
         @Suppress("DEPRECATION")
-        fun accept(result: AuthorizationResult, test: Boolean, preview: Boolean = false, applyInitial: Boolean = false, manual: Boolean = false) {
+        fun accept(result: AuthorizationResult, preview: Boolean = false, applyInitial: Boolean = false, manual: Boolean = false) {
             val access = result.accessToken
             if (access.isNullOrBlank()) {
                 fail("Drive 권한이 승인되지 않았습니다.")
@@ -94,31 +104,37 @@ internal class AtoonDriveProbeScreen : Screen() {
                 if (account != null) putString("account", account)
             }.apply()
             enabled = true
-            if (!test && !preview && !applyInitial && !manual) {
-                fail("Google 인증 확인 완료. 이후 테스트에서 자동 갱신합니다.")
+            if (!preview && !applyInitial && !manual) {
+                fail(context.stringResource(KMR.strings.komora_sync_auth_ready))
                 return
             }
-            val id = folder.trim()
-            message = if (preview || applyInitial || manual) context.stringResource(KMR.strings.komora_sync_preview_busy) else "JSON 송수신 검증 중…"
+            message = context.stringResource(KMR.strings.komora_sync_running)
             scope.launch {
                 var clearing = false
                 try {
                     // KMK -->
                     if (manual) {
-                        val binding = AtoonPreviewPacket.binding(syncCode)
-                        val writer = previewPrefs.getString("writer", null) ?: java.util.UUID.randomUUID().toString().also {
+                        val registered = AtoonUserData.manualSyncBinding(context)
+                        val binding = registered?.let { AtoonPreviewPacket.Binding(it.namespace, it.folder) } ?: AtoonPreviewPacket.binding(syncCode)
+                        val writer = registered?.writer ?: previewPrefs.getString("writer", null) ?: java.util.UUID.randomUUID().toString().also {
                             check(previewPrefs.edit().putString("writer", it).commit())
                         }
                         val probe = AtoonDriveProbe(access)
-                        if (!AtoonUserData.manualSyncReady(context)) {
+                        if (registered == null) {
                             val snapshot = AtoonSyncJournal.parse(AtoonUserData.syncSnapshot(context).toString())
                             val peer = requireNotNull(probe.exchangeInitialPreview(binding, writer, snapshot)) {
                                 context.stringResource(KMR.strings.komora_sync_preview_wait)
                             }
                             AtoonUserData.enrollManualSync(context, binding, writer, peer)
+                            pinned = AtoonUserData.manualSyncBinding(context)
                             message = context.stringResource(KMR.strings.komora_sync_manual_ready)
                         } else {
-                            val (sent, received) = AtoonUserData.manualSync(context, binding, writer, probe)
+                            val token = approvalToken
+                            approvalToken = null
+                            conflict = null
+                            val (sent, received) = AtoonUserData.manualSync(context, binding, writer, probe, token)
+                            lastSuccess = System.currentTimeMillis()
+                            check(previewPrefs.edit().putLong("last-success", lastSuccess).commit())
                             message = context.stringResource(KMR.strings.komora_sync_manual_done, sent, received)
                         }
                         check(previewPrefs.edit().putString("binding", binding.toString()).commit())
@@ -143,6 +159,7 @@ internal class AtoonDriveProbeScreen : Screen() {
                             }
                             val count = AtoonUserData.applyInitialPreview(context, binding.namespace, plan)
                             approved = null
+                            imported = true
                             message = context.stringResource(KMR.strings.komora_sync_initial_done, count)
                             return@launch
                         }
@@ -158,24 +175,20 @@ internal class AtoonDriveProbeScreen : Screen() {
                                 if (overview.structureConflicts.isEmpty()) "" else "\n" +
                                     context.stringResource(KMR.strings.komora_sync_preview_conflicts, overview.structureConflicts.take(20).joinToString(", "))
                         }
-                    } else {
-                        val fixturePrefs = context.getSharedPreferences("atoon-sync-fixture-v1", Context.MODE_PRIVATE)
-                        val writer = fixturePrefs.getString("writer", null) ?: java.util.UUID.randomUUID().toString().also {
-                            check(fixturePrefs.edit().putString("writer", it).commit())
-                        }
-                        message = AtoonDriveProbe(access).test(id, writer)
-                        prefs.edit().putString("folder", id).apply()
                     }
                     // KMK <--
                 } catch (e: CancellationException) {
                     throw e
+                } catch (e: AtoonStructureConflict) {
+                    conflict = e
+                    message = context.stringResource(KMR.strings.komora_sync_conflict_title)
                 } catch (_: AtoonDriveUnauthorized) {
                     // Do not automatically repeat a write if an upload might already have happened.
                     try {
                         clearing = true
                         client.clearToken(ClearTokenRequest.builder().setToken(access).build())
                             .addOnCompleteListener {
-                                if (active.get()) fail("Google 인증 갱신이 필요합니다. 송수신 테스트를 다시 실행하세요.")
+                                if (active.get()) fail("Google 인증 갱신이 필요합니다. 다시 인증 후 동기화하세요.")
                             }
                         return@launch
                     } catch (_: Exception) {
@@ -183,7 +196,7 @@ internal class AtoonDriveProbeScreen : Screen() {
                         message = "Google 인증 갱신 필요. 다시 인증하세요."
                     }
                 } catch (e: Exception) {
-                    message = if (e is IllegalArgumentException || e is IllegalStateException) e.message ?: "검증 실패" else "연결 실패. 계정, 권한 및 네트워크를 확인하세요."
+                    message = if (e is IllegalArgumentException || e is IllegalStateException) e.message ?: "동기화 실패" else "연결 실패. 계정, 권한 및 네트워크를 확인하세요."
                 } finally {
                     if (!clearing) busy = false
                 }
@@ -195,14 +208,14 @@ internal class AtoonDriveProbeScreen : Screen() {
                 fail("Google 인증 취소")
             } else {
                 try {
-                    accept(client.getAuthorizationResultFromIntent(result.data), false)
+                    accept(client.getAuthorizationResultFromIntent(result.data))
                 } catch (_: Exception) {
                     fail("Google 인증 실패. Cloud 프로젝트 및 Android OAuth 등록을 확인하세요.")
                 }
             }
         }
 
-        fun authorize(interactive: Boolean, test: Boolean = false, preview: Boolean = false, applyInitial: Boolean = false, manual: Boolean = false) {
+        fun authorize(interactive: Boolean, preview: Boolean = false, applyInitial: Boolean = false, manual: Boolean = false) {
             if (busy) return
             busy = true
             message = "Google 인증 확인 중…"
@@ -219,7 +232,7 @@ internal class AtoonDriveProbeScreen : Screen() {
                                 fail("Google 계정 인증 버튼을 눌러 권한을 다시 확인하세요.")
                             }
                         } else {
-                            accept(result, test, preview, applyInitial, manual)
+                            accept(result, preview, applyInitial, manual)
                         }
                     } catch (_: Exception) {
                         fail("Google 인증을 완료할 수 없습니다.")
@@ -232,35 +245,83 @@ internal class AtoonDriveProbeScreen : Screen() {
             }
         }
 
+        // KMK -->
         LaunchedEffect(Unit) {
-            if (enabled) authorize(interactive = false)
+            try {
+                pinned = AtoonUserData.manualSyncBinding(context)
+                pinned?.let { syncCode = AtoonPreviewPacket.Binding(it.namespace, it.folder).toString() }
+                imported = importedFor(syncCode)
+                if (enabled) message = context.stringResource(KMR.strings.komora_sync_auth_ready)
+                loaded = true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                message = context.stringResource(KMR.strings.komora_sync_load_failed)
+            }
         }
 
-        Scaffold(topBar = { AppBar(title = "Google Drive 연결 테스트", navigateUp = { navigator.pop() }) }) { padding ->
+        Scaffold(topBar = { AppBar(title = context.stringResource(KMR.strings.komora_sync_settings_title), navigateUp = { navigator.pop() }) }) { padding ->
             Column(Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("서재, 이미지, ZIP은 전송하지 않습니다. PC에서 생성한 테스트 폴더에 임의 JSON만 저장합니다.")
-                Button(enabled = !busy, onClick = { authorize(interactive = true) }) { Text("Google 계정 인증") }
-                OutlinedTextField(value = folder, onValueChange = { folder = it }, modifier = Modifier.fillMaxWidth(),
-                    enabled = !busy, label = { Text("PC 테스트 폴더 ID") }, singleLine = true)
-                Button(enabled = !busy && enabled && folder.isNotBlank(), onClick = {
-                    authorize(interactive = false, test = true)
-                }) { Text("JSON 송수신 테스트") }
-                // KMK -->
+                Button(enabled = loaded && !busy, onClick = { authorize(interactive = true) }) { Text(context.stringResource(KMR.strings.komora_sync_auth)) }
                 HorizontalDivider()
-                Text(context.stringResource(KMR.strings.komora_sync_preview_title))
-                Text(context.stringResource(KMR.strings.komora_sync_preview_consent))
-                OutlinedTextField(value = syncCode, onValueChange = { syncCode = it; approved = null }, modifier = Modifier.fillMaxWidth(),
-                    enabled = !busy, label = { Text(context.stringResource(KMR.strings.komora_sync_preview_code)) }, singleLine = true)
-                Button(enabled = !busy && enabled && syncCode.isNotBlank(), onClick = {
-                    authorize(interactive = false, preview = true)
-                }) { Text(context.stringResource(KMR.strings.komora_sync_preview_start)) }
-                Button(enabled = !busy && enabled && approved != null && approvedCode == syncCode.trim(), onClick = {
-                    confirmApply = true
-                }) { Text(context.stringResource(KMR.strings.komora_sync_initial_apply)) }
-                Text(context.stringResource(KMR.strings.komora_sync_manual_explanation))
-                Button(enabled = !busy && enabled && syncCode.isNotBlank(), onClick = {
-                    authorize(interactive = false, manual = true)
-                }) { Text(context.stringResource(KMR.strings.komora_sync_manual_start)) }
+                if (pinned == null) {
+                    Text(context.stringResource(KMR.strings.komora_sync_preview_title))
+                    Text(context.stringResource(KMR.strings.komora_sync_preview_consent))
+                }
+                OutlinedTextField(value = syncCode, onValueChange = {
+                    syncCode = it
+                    approved = null
+                    imported = importedFor(it)
+                }, modifier = Modifier.fillMaxWidth(), readOnly = pinned != null,
+                    enabled = loaded && !busy, label = { Text(context.stringResource(KMR.strings.komora_sync_preview_code)) }, singleLine = true)
+                if (pinned == null) {
+                    Button(enabled = loaded && !busy && enabled && syncCode.isNotBlank(), onClick = {
+                        authorize(interactive = false, preview = true)
+                    }) { Text(context.stringResource(KMR.strings.komora_sync_preview_start)) }
+                    if (!imported) {
+                        Button(enabled = loaded && !busy && enabled && approved != null && approvedCode == syncCode.trim(), onClick = {
+                            confirmApply = true
+                        }) { Text(context.stringResource(KMR.strings.komora_sync_initial_apply)) }
+                    }
+                    Text(context.stringResource(KMR.strings.komora_sync_manual_explanation))
+                    Button(enabled = loaded && !busy && enabled && imported && syncCode.isNotBlank(), onClick = {
+                        authorize(interactive = false, manual = true)
+                    }) { Text(context.stringResource(KMR.strings.komora_sync_setup)) }
+                } else {
+                    Text(context.stringResource(KMR.strings.komora_sync_connected))
+                    Text(if (lastSuccess == 0L) context.stringResource(KMR.strings.komora_sync_no_success)
+                        else context.stringResource(KMR.strings.komora_sync_last_success, java.text.DateFormat.getDateTimeInstance().format(java.util.Date(lastSuccess))))
+                    Button(enabled = loaded && !busy && enabled, onClick = {
+                        approvalToken = null
+                        authorize(interactive = false, manual = true)
+                    }) { Text(context.stringResource(KMR.strings.komora_sync_manual_start)) }
+                }
+                conflict?.let { blocked ->
+                    Text(blocked.message.orEmpty().take(6000))
+                    Text(context.stringResource(if (blocked.mode == "blocked") KMR.strings.komora_sync_conflict_blocked else if (blocked.mode == "pc") KMR.strings.komora_sync_conflict_pc else KMR.strings.komora_sync_conflict_same))
+                    if (blocked.mode != "blocked") {
+                        Button(enabled = !busy && enabled, onClick = { confirmConflict = true }) {
+                            Text(context.stringResource(KMR.strings.komora_sync_conflict_confirm))
+                        }
+                    }
+                    if (confirmConflict) {
+                        AlertDialog(
+                            onDismissRequest = { confirmConflict = false },
+                            title = { Text(context.stringResource(KMR.strings.komora_sync_conflict_title)) },
+                            text = { Text(context.stringResource(if (blocked.mode == "pc") KMR.strings.komora_sync_conflict_pc else KMR.strings.komora_sync_conflict_same)) },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    confirmConflict = false
+                                    approvalToken = blocked.approvalToken
+                                    authorize(interactive = false, manual = true)
+                                }) { Text(context.stringResource(KMR.strings.komora_sync_conflict_confirm)) }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { confirmConflict = false }) { Text(context.stringResource(KMR.strings.komora_sync_initial_cancel)) }
+                            },
+                        )
+                    }
+                }
                 if (confirmApply) {
                     AlertDialog(
                         onDismissRequest = { confirmApply = false },
@@ -277,9 +338,9 @@ internal class AtoonDriveProbeScreen : Screen() {
                         },
                     )
                 }
-                // KMK <--
                 TextButton(enabled = !busy && enabled, onClick = {
                     prefs.edit().remove("auth-enabled").remove("account").apply()
+                    approvalToken = null
                     enabled = false
                     approved = null
                     message = "이 기기의 연결 설정 제거 완료. Google 계정 전체 권한은 유지됩니다."
@@ -288,7 +349,9 @@ internal class AtoonDriveProbeScreen : Screen() {
                 Text(message)
             }
         }
+        // KMK <--
     }
 }
+
 
 

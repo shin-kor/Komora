@@ -200,13 +200,14 @@ internal class AtoonDriveProbe(private val token: String) {
         var page: String? = null
         var pages = 0
         var received = 0
-        val remote = mutableMapOf<String, AtoonSyncWire.Batch>()
+        data class RemoteFile(val name: String, val id: String, val writer: String, val first: Long, val version: String?)
+        val remote = mutableListOf<RemoteFile>()
         do {
             require(++pages <= 100) { "Sync listing limit exceeded" }
             val query = mutableMapOf(
                 "q" to "'$folder' in parents and trashed = false and name contains '$prefix'",
                 "pageSize" to "100",
-                "fields" to "nextPageToken,incompleteSearch,files(id,name,size,mimeType,ownedByMe)",
+                "fields" to "nextPageToken,incompleteSearch,files(id,name,size,mimeType,ownedByMe,version)",
             )
             page?.let { query["pageToken"] = it }
             val result = api("/drive/v3/files", query)
@@ -217,20 +218,27 @@ internal class AtoonDriveProbe(private val token: String) {
                 if (!name.startsWith(prefix)) continue
                 val size = file["size"]?.jsonPrimitive?.content?.toLongOrNull()
                 require(file["ownedByMe"] == JsonPrimitive(true) && file["mimeType"] == JsonPrimitive("application/json") && size != null && size in 1L..AtoonSyncWire.MAX_BYTES.toLong())
-                require(remote.size < 256 || name in remote) { "Sync batch history limit exceeded" }
-                val data = api("/drive/v3/files/${id(file.getValue("id").jsonPrimitive.content)}", mapOf("alt" to "media"))
-                val batch = AtoonSyncWire.parse(data.toString(), namespace, name)
+                val match = requireNotNull(Regex("(atpc|atko)-([0-9a-f-]{36})-([1-9][0-9]*)-([1-9][0-9]*)[.]json").matchEntire(name.removePrefix(prefix)))
+                val (source, writer, firstText, lastText) = match.destructured
+                val first = firstText.toLong()
+                require(AtoonSyncFixture.writer(writer) && lastText.toLong() >= first) { "Invalid sync filename" }
                 if (peerWriter != null) require(
-                    if (batch.writer == journal.writer) batch.source == "atko" else batch.writer == peerWriter && batch.source == "atpc",
+                    if (writer == journal.writer) source == "atko" else writer == peerWriter && source == "atpc",
                 ) { "Unexpected sync writer" }
-                val previous = remote.put(name, batch)
-                require(previous == null || previous.payload == batch.payload) { "Conflicting remote batch" }
+                remote.add(RemoteFile(name, id(file.getValue("id").jsonPrimitive.content), writer, first, file["version"]?.jsonPrimitive?.takeIf { it.isString && it.content.all(Char::isDigit) && it.content.isNotEmpty() }?.content))
             }
             page = result["nextPageToken"]?.jsonPrimitive?.content
         } while (!page.isNullOrEmpty())
-        for (batch in remote.values.sortedWith(compareBy({ it.writer }, { it.first }))) {
+        for (file in remote.sortedWith(compareBy({ it.writer }, { it.first }))) {
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (journal.isVerifiedFile(file.id, file.name, file.version)) continue
+            val data = api("/drive/v3/files/${file.id}", mapOf("alt" to "media"))
+            val batch = AtoonSyncWire.parse(data.toString(), namespace, file.name)
             if (batch.writer == journal.writer) journal.acknowledge(batch) else received += journal.stage(batch)
+            if (file.version != null) {
+                val confirmedVersion = api("/drive/v3/files/${file.id}", mapOf("fields" to "version"))
+                if (confirmedVersion["version"]?.jsonPrimitive?.content == file.version) journal.rememberVerifiedFile(file.id, file.name, file.version)
+            }
         }
         for (batch in journal.pending()) {
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
@@ -321,5 +329,6 @@ internal class AtoonDriveProbe(private val token: String) {
         }
     // KMK <--
 }
+
 
 

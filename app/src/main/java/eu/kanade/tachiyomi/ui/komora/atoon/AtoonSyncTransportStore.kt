@@ -15,7 +15,7 @@ internal class AtoonSyncTransportStore(
     val namespace: String,
     val folder: String,
     val writer: String,
-) : SQLiteOpenHelper(context, "komora-atoon-sync-transport.db", null, 1) {
+) : SQLiteOpenHelper(context, "komora-atoon-sync-transport.db", null, 2) {
     init {
         require(AtoonSyncFixture.writer(namespace) && AtoonSyncFixture.writer(writer) && folder.isNotBlank())
     }
@@ -24,9 +24,17 @@ internal class AtoonSyncTransportStore(
         db.execSQL("CREATE TABLE binding(id INTEGER PRIMARY KEY CHECK(id=1),ns TEXT NOT NULL,folder TEXT NOT NULL,writer TEXT NOT NULL)")
         db.execSQL("CREATE TABLE outgoing(name TEXT PRIMARY KEY,first_seq INTEGER NOT NULL UNIQUE,last_seq INTEGER NOT NULL,payload TEXT NOT NULL,acked INTEGER NOT NULL DEFAULT 0)")
         db.execSQL("CREATE TABLE incoming(writer TEXT NOT NULL,source TEXT NOT NULL,seq INTEGER NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(writer,seq))")
+        createVerifiedFiles(db)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = error("Unsupported sync transport migration")
+    private fun createVerifiedFiles(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS verified_file(id TEXT PRIMARY KEY,name TEXT NOT NULL,version TEXT NOT NULL)")
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        require(oldVersion == 1 && newVersion == 2) { "Unsupported sync transport migration" }
+        createVerifiedFiles(db)
+    }
 
     private fun <T> transaction(action: (SQLiteDatabase) -> T): T {
         val db = writableDatabase
@@ -73,6 +81,34 @@ internal class AtoonSyncTransportStore(
         }
     }
 
+    // Keep immutable batch boundaries when a previous run queued only part of the outbox.
+    @Synchronized
+    fun queueEvents(batches: List<AtoonSyncWire.Batch>) {
+        val events = batches.flatMap { it.events }
+        val fresh = transaction { db ->
+            val last = number(db, "SELECT COALESCE(MAX(last_seq),0) FROM outgoing")
+            val result = mutableListOf<JsonObject>()
+            var existing: AtoonSyncWire.Batch? = null
+            for (event in events) {
+                val seq = AtoonSyncJournal.str(event, "seq").toLong()
+                if (seq > last) {
+                    result.add(event)
+                    continue
+                }
+                val batch = existing?.takeIf { seq in it.first..it.last } ?: db.rawQuery(
+                    "SELECT name,payload FROM outgoing WHERE first_seq<=? AND last_seq>=?",
+                    arrayOf(seq.toString(), seq.toString()),
+                ).use {
+                    check(it.moveToFirst()) { "Missing immutable queued batch" }
+                    AtoonSyncWire.parse(it.getString(1), namespace, it.getString(0))
+                }.also { existing = it }
+                require(batch.events[(seq - batch.first).toInt()] == event) { "Queued event payload conflict" }
+            }
+            result
+        }
+        AtoonSyncWire.pack(namespace, "atko", writer, fresh).forEach(::queue)
+    }
+
     @Synchronized
     fun pending(): List<AtoonSyncWire.Batch> = transaction { db ->
         db.rawQuery("SELECT name,payload FROM outgoing WHERE acked=0 ORDER BY first_seq", null).use {
@@ -98,6 +134,34 @@ internal class AtoonSyncTransportStore(
             buildList {
                 while (it.moveToNext()) add(Json.parseToJsonElement(it.getString(0)).jsonObject)
             }
+        }
+    }
+
+    @Synchronized
+    fun isVerifiedFile(id: String, name: String, version: String?): Boolean =
+        version != null && transaction { db ->
+            text(db, "SELECT version FROM verified_file WHERE id=? AND name=?", id, name) == version
+        }
+
+    @Synchronized
+    fun rememberVerifiedFile(id: String, name: String, version: String?) {
+        if (version == null) return
+        transaction { db ->
+            db.insertWithOnConflict("verified_file", null, ContentValues().apply {
+                put("id", id)
+                put("name", name)
+                put("version", version)
+            }, SQLiteDatabase.CONFLICT_REPLACE)
+        }
+    }
+
+    @Synchronized
+    fun stagedPage(peer: String, after: Long): List<JsonObject> = transaction { db ->
+        db.rawQuery(
+            "SELECT payload FROM incoming WHERE writer=? AND seq>? ORDER BY seq LIMIT 128",
+            arrayOf(peer, after.toString()),
+        ).use {
+            buildList { while (it.moveToNext()) add(Json.parseToJsonElement(it.getString(0)).jsonObject) }
         }
     }
 
@@ -132,3 +196,4 @@ internal class AtoonSyncTransportStore(
     }
 }
 // KMK <--
+

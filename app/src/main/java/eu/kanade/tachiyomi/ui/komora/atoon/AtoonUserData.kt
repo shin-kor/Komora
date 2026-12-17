@@ -265,9 +265,11 @@ internal object AtoonUserData {
     }
 
     // KMK -->
-    suspend fun manualSyncReady(context: Context): Boolean = withContext(Dispatchers.IO) { lock.withLock {
-        AtoonRepository.get(context).db.manualBinding() != null
+    suspend fun manualSyncBinding(context: Context): AtoonDatabase.ManualBinding? = withContext(Dispatchers.IO) { lock.withLock {
+        AtoonRepository.get(context).db.manualBinding()
     } }
+
+    suspend fun manualSyncReady(context: Context): Boolean = manualSyncBinding(context) != null
 
     suspend fun enrollManualSync(context: Context, binding: AtoonPreviewPacket.Binding, writer: String, exchange: AtoonInitialPreview.Exchange) =
         withContext(Dispatchers.IO) { lock.withLock {
@@ -308,7 +310,7 @@ internal object AtoonUserData {
             }
             val event = j.event(state.writer, state.next + events.size, java.time.Instant.now().toString(), true, listOf(change), JsonObject(clocks))
             queue(event)
-            clocks[j.path(change)] = event.getValue("eventId")
+            j.advanceStructure(clocks, j.path(change), event.getValue("eventId"))
             baseline = j.setStandalone(baseline, key, change.getValue("value").jsonObject)
         }
         val structure = j.groupChanges(baseline, captured)
@@ -316,7 +318,7 @@ internal object AtoonUserData {
             val event = j.event(state.writer, state.next + events.size, java.time.Instant.now().toString(), true, structure, JsonObject(clocks))
             baseline = j.planGroupStructure(baseline, event, JsonObject(clocks))
             queue(event)
-            structure.forEach { clocks[j.path(it)] = event.getValue("eventId") }
+            structure.forEach { j.advanceStructure(clocks, j.path(it), event.getValue("eventId")) }
         }
         for (change in j.metadataChanges(baseline, captured)) {
             val path = j.metadataPath(change)
@@ -358,7 +360,7 @@ internal object AtoonUserData {
     }
     // KMK <--
 
-    private suspend fun applyManualEvent(context: Context, db: AtoonDatabase, event: JsonObject, binding: AtoonDatabase.ManualBinding): Boolean {
+    private suspend fun applyManualEvent(context: Context, db: AtoonDatabase, event: JsonObject, binding: AtoonDatabase.ManualBinding, approvedConflictToken: String?): Boolean {
         val j = AtoonSyncJournal
         val id = j.str(event, "eventId")
         db.syncInbox(id)?.let {
@@ -376,13 +378,37 @@ internal object AtoonUserData {
         }
         val clocks = j.parse(state.revisions).toMutableMap()
         val changes = event.getValue("changes").jsonArray.map { it.jsonObject }
+        var planningRevisions = JsonObject(clocks)
+        if (j.str(event, "kind") == "structure") {
+            val expected = event.getValue("expected").jsonObject
+            if (expected.any { (path, rev) -> !j.revisionMatches(clocks, path, rev) }) {
+                val same = j.equivalent(baseline, changes) && j.equivalent(captured, changes)
+                val mode = if (same) "equivalent" else if (j.canPreferPc(baseline, captured, changes, clocks, state.writer)) "pc" else "blocked"
+                val token = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest("$id|$mode|${state.snapshot}|${state.revisions}".toByteArray(Charsets.UTF_8))
+                    .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                if (approvedConflictToken != token || mode == "blocked") {
+                    val details = j.describeConflict(baseline, changes)
+                    db.syncConflict(id, event.toString(), details)
+                    throw AtoonStructureConflict(id, mode, token, details)
+                }
+                if (same) {
+                    changes.forEach { j.addEquivalent(clocks, j.path(it), event.getValue("eventId")) }
+                    db.finishManualEvent(state, id, event.toString(), baseline.toString(), JsonObject(clocks).toString()) {}
+                    return true
+                }
+                // Explicit PC preference for exactly one existing group with identical membership.
+                // Override only the precondition for planning; commit the incoming PC revision.
+                planningRevisions = JsonObject(clocks + expected)
+            }
+        }
         if (j.str(event, "kind") == "structure" || changes.any { j.str(it, "entity") in listOf("original", "standalone") }) {
             if (j.str(event, "kind") == "structure" && changes.any { j.str(it, "entity") == "group" }) {
                 require(captured["pending"]?.jsonArray?.isEmpty() == true &&
                     captured["membership"] == baseline["membership"] && captured["group"] == baseline["group"]) {
                     "로컬 서재 구조 충돌"
                 }
-                val target = j.planGroupStructure(baseline, event, JsonObject(clocks))
+                val target = j.planGroupStructure(baseline, event, planningRevisions)
                 AtoonSyncStructure.apply(db, baseline, target, event, j.updateRevisions(JsonObject(clocks), event))
                 return true
             }
@@ -500,7 +526,7 @@ internal object AtoonUserData {
         return true
     }
 
-    suspend fun manualSync(context: Context, binding: AtoonPreviewPacket.Binding, writer: String, probe: AtoonDriveProbe): Pair<Int, Int> =
+    suspend fun manualSync(context: Context, binding: AtoonPreviewPacket.Binding, writer: String, probe: AtoonDriveProbe, approvedConflictToken: String? = null): Pair<Int, Int> =
         withContext(Dispatchers.IO) { lock.withLock {
             val db = AtoonRepository.get(context).db
             AtoonMergeService.recover(db)
@@ -510,20 +536,28 @@ internal object AtoonUserData {
             }
             AtoonSyncTransportStore(context, binding.namespace, binding.folder, writer).use { transport ->
                 val outgoing = manualCheckpoint(context, db, registered)
-                outgoing.forEach { transport.queue(it) }
+                transport.queueEvents(outgoing)
                 probe.exchangeSync(transport, registered.peerWriter)
                 outgoing.forEach { batch ->
                     batch.events.forEach { event -> db.ackSyncEvent(journalSequence(event), event.toString()) }
                 }
                 var received = 0
                 try {
-                    transport.staged().forEach { if (applyManualEvent(context, db, it, registered)) received++ }
+                    var after = db.appliedThrough(registered.peerWriter)
+                    while (true) {
+                        val page = transport.stagedPage(registered.peerWriter, after)
+                        if (page.isEmpty()) break
+                        for (event in page) {
+                            if (applyManualEvent(context, db, event, registered, approvedConflictToken)) received++
+                            after = journalSequence(event)
+                        }
+                    }
                 } finally {
                     preferences.value = db.preferences()
                     works.value = db.userData()
                     mangaWorks.value = AtoonLibraryRepository.workStats(db)
                 }
-                outgoing.size to received
+                outgoing.sumOf { it.events.size } to received
             }
         } }
 
@@ -802,6 +836,7 @@ internal class AtoonPreferencesScreen(private val kind: String) : Screen() {
         editing?.let { AtoonPreferenceDialog(kind, it) { editing = null } }
     }
 }
+
 
 
 

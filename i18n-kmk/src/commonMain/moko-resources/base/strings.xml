@@ -271,12 +271,27 @@
     <string name="komora_sync_initial_cancel">취소</string>
     <string name="komora_sync_manual_start">지금 동기화</string>
     <string name="komora_sync_manual_ready">동기화 기준점 설정 완료. 상대 기기에서도 설정한 후 정보를 변경하세요.</string>
-    <string name="komora_sync_manual_done">동기화 완료: 전송 %1$d / 새 수신 %2$d. 단편 작품 정보 및 이름 변경을 포함합니다. 병합 구조 변경은 아직 지원하지 않습니다.</string>
-    <string name="komora_sync_manual_explanation">최초 통합 완료 및 양쪽 별점·선호 값 일치 후 첫 실행에서 기준점을 설정합니다. 이후 단편 작품 등록·삭제·정보·이름 및 별점·선호 변경을 양방향 적용합니다. 다운로드 파일은 삭제하지 않습니다.</string>
+    <string name="komora_sync_manual_done">동기화 완료: 전송 %1$d건 / 새 수신 %2$d건</string>
+    <string name="komora_sync_manual_explanation">양쪽 최초 통합을 완료하고 별점·선호 값이 같은지 확인한 후 기준점을 설정하세요. 다운로드 파일은 동기화하지 않습니다.</string>
+    <string name="komora_sync_settings_title">Google Drive 동기화</string>
+    <string name="komora_sync_auth">Google 계정 인증</string>
+    <string name="komora_sync_auth_ready">Google 인증 정보 저장됨</string>
+    <string name="komora_sync_running">동기화 요청 처리 중…</string>
+    <string name="komora_sync_load_failed">저장된 동기화 설정을 읽지 못했습니다. 다시 열어 주세요.</string>
+    <string name="komora_sync_setup">동기화 기준점 설정</string>
+    <string name="komora_sync_connected">설정 완료. 지금 동기화를 눌러 변경 이력을 전송하고 적용하세요.</string>
+    <string name="komora_sync_no_success">아직 동기화 성공 기록이 없습니다.</string>
+    <string name="komora_sync_last_success">마지막 성공: %1$s</string>
+    <string name="komora_sync_conflict_title">서재 구조 충돌 (미적용)</string>
+    <string name="komora_sync_conflict_blocked">소속 또는 병합 구조가 다릅니다. 자동으로 덮어쓰거나 건너뛰지 않습니다.</string>
+    <string name="komora_sync_conflict_pc">회차 구성은 동일합니다. 그룹명·순서·대표·별칭은 PC 기준으로 맞춥니다. PC에서도 PC 기준을 선택해야 합니다.</string>
+    <string name="komora_sync_conflict_same">변경 결과가 이미 동일합니다. 작품은 변경하지 않고 이력만 일치시킵니다.</string>
+    <string name="komora_sync_conflict_confirm">확인 후 동기화</string>
     <string name="komora_sync_custom_names">이름 편집</string>
     <string name="komora_sync_custom_title">작품명</string>
     <string name="komora_sync_custom_chapter">회차명</string>
     <string name="komora_sync_custom_reset">비워 두면 원본 이름으로 복원합니다.</string>
     <string name="komora_sync_custom_save">저장</string>
 </resources>
+
 

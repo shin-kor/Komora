@@ -11,6 +11,15 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.util.UUID
 
+// KMK -->
+internal class AtoonStructureConflict(
+    val eventId: String,
+    val mode: String,
+    val approvalToken: String,
+    details: String,
+) : IllegalStateException(details)
+// KMK <--
+
 /** Pure v1 change planning. It deliberately does not access Drive or local manga IDs. */
 internal object AtoonSyncJournal {
     val entities = listOf("original", "standalone", "rating", "preference", "membership", "group")
@@ -192,6 +201,63 @@ internal object AtoonSyncJournal {
         require(owners.keys.all { it in memberships })
     }
 
+    // KMK -->
+    private fun aliasPath(path: String) = "structure-alias/$path"
+
+    fun revisionMatches(revisions: Map<String, JsonElement>, path: String, expected: JsonElement): Boolean =
+        expected == (revisions[path] ?: JsonNull) ||
+            (expected != JsonNull && revisions[aliasPath(path)]?.jsonArray?.contains(expected) == true)
+
+    fun advanceStructure(revisions: MutableMap<String, JsonElement>, path: String, revision: JsonElement) {
+        revisions[path] = revision
+        revisions.remove(aliasPath(path))
+    }
+
+    fun addEquivalent(revisions: MutableMap<String, JsonElement>, path: String, revision: JsonElement) {
+        val key = aliasPath(path)
+        revisions[key] = JsonArray((revisions[key]?.jsonArray.orEmpty() + revision).distinct())
+    }
+
+    fun equivalent(snapshot: JsonObject, changes: List<JsonObject>): Boolean =
+        snapshot["pending"]?.jsonArray?.isEmpty() == true && changes.all { change ->
+            val entity = str(change, "entity")
+            val current = section(snapshot, entity)[str(change, "key")]
+            if (str(change, "op") == "delete") current == null
+            else if (entity == "membership" && change["value"] == removed()) current == null
+            else current == change["value"]
+        }
+
+    fun canPreferPc(baseline: JsonObject, current: JsonObject, changes: List<JsonObject>, revisions: Map<String, JsonElement>, writer: String): Boolean {
+        if (changes.size != 1 || current["pending"]?.jsonArray?.isEmpty() != true) return false
+        val change = changes.single()
+        if (str(change, "entity") != "group" || str(change, "op") != "put") return false
+        if (revisions[path(change)]?.jsonPrimitive?.content?.startsWith("$writer:") != true) return false
+        val key = str(change, "key")
+        val old = section(baseline, "group")[key]?.jsonObject ?: return false
+        if (old != section(current, "group")[key]) return false
+        fun members(group: JsonObject) = group.getValue("members").jsonArray.map { str(it.jsonObject, "originalId") }.sorted()
+        return members(old) == members(change.getValue("value").jsonObject)
+    }
+
+    fun describeConflict(baseline: JsonObject, changes: List<JsonObject>): String {
+        fun describe(value: JsonObject, entity: String): String {
+            if (entity != "group") return str(value, "state")
+            val items = value.getValue("members").jsonArray.take(12).joinToString(", ") {
+                val member = it.jsonObject
+                str(member, "originalId") + (member["alias"]?.takeUnless { alias -> alias == JsonNull }?.let { alias -> " (${alias.jsonPrimitive.content})" }.orEmpty())
+            }
+            return "${str(value, "title")} / 대표 ${str(value, "representative")} / $items"
+        }
+        return changes.take(8).joinToString("\n") { c ->
+            val entity = str(c, "entity")
+            val key = str(c, "key")
+            val local = section(baseline, entity)[key]?.jsonObject?.let { describe(it, entity) } ?: "없음"
+            val remote = c["value"]?.jsonObject?.let { describe(it, entity) } ?: "삭제"
+            "$key\n모바일: $local\nPC: $remote"
+        }
+    }
+    // KMK <--
+
     fun planStructure(current: JsonObject, event: JsonObject, revisions: JsonObject): JsonObject {
         ready(current)
         require(str(event, "kind") == "structure")
@@ -199,7 +265,7 @@ internal object AtoonSyncJournal {
         val expected = event.getValue("expected").jsonObject
         val paths = changes.map(::path)
         require(paths.isNotEmpty() && paths.distinct().size == paths.size && paths.toSet() == expected.keys)
-        require(expected.all { (key, revision) -> revision == (revisions[key] ?: JsonNull) }) { "동시 구조 변경 충돌" }
+        require(expected.all { (key, revision) -> revisionMatches(revisions, key, revision) }) { "동시 구조 변경 충돌" }
         val groups = section(current, "group").toMutableMap()
         val membership = section(current, "membership").toMutableMap()
         for (c in changes) {
@@ -221,8 +287,17 @@ internal object AtoonSyncJournal {
         return JsonObject(trial + ("membership" to JsonObject(membership.filterValues { it != removed() })))
     }
 
-    fun updateRevisions(revisions: JsonObject, event: JsonObject): JsonObject =
-        JsonObject(revisions + event.getValue("changes").jsonArray.associate { path(it.jsonObject) to event.getValue("eventId") })
+    fun updateRevisions(revisions: JsonObject, event: JsonObject): JsonObject {
+        // KMK -->
+        val next = revisions.toMutableMap()
+        event.getValue("changes").jsonArray.forEach {
+            val path = path(it.jsonObject)
+            if (str(event, "kind") == "structure") advanceStructure(next, path, event.getValue("eventId"))
+            else next[path] = event.getValue("eventId")
+        }
+        return JsonObject(next)
+        // KMK <--
+    }
 
     fun event(writer: String, seq: Long, at: String, structure: Boolean, changes: List<JsonObject>, revisions: JsonObject): JsonObject {
         uuid(writer); require(seq > 0 && changes.isNotEmpty())
@@ -232,4 +307,5 @@ internal object AtoonSyncJournal {
             "changes" to JsonArray(changes))
     }
 }
+
 

@@ -81,6 +81,29 @@ class AtoonSettingsJournalTest {
     }
 
     @Test
+    fun equivalentRevisionsAreAcceptedOnlyUntilNextChange() {
+        val path = "group/00000000-0000-4000-8000-000000000002"
+        val own = j.text("$writer:1")
+        val peer = j.text("00000000-0000-4000-8000-000000000003:1")
+        val clocks = mutableMapOf<String, kotlinx.serialization.json.JsonElement>(path to own)
+        assertFalse(j.revisionMatches(clocks, path, peer))
+        j.addEquivalent(clocks, path, peer)
+        assertTrue(j.revisionMatches(clocks, path, peer))
+        j.advanceStructure(clocks, path, j.text("$writer:2"))
+        assertFalse(j.revisionMatches(clocks, path, peer))
+        assertFalse(j.revisionMatches(clocks, path, own))
+    }
+
+    @Test
+    fun multipleEventsPackWithoutChangingSequence() {
+        val change = AtoonSettingsJournal.diff(before, after).first()
+        val events = (1L..3L).map { j.event(writer, it, "2026-12-17T00:00:00Z", false, listOf(change), j.objectOf()) }
+        val batches = AtoonSyncWire.pack("00000000-0000-4000-8000-000000000004", "atko", writer, events)
+        assertEquals(1, batches.size)
+        assertEquals(events, batches.single().events)
+    }
+
+    @Test
     fun latestTimestampThenWriterAndNumericSequence() {
         val change = AtoonSettingsJournal.diff(before, after).first()
         val revisions = j.objectOf()
@@ -93,3 +116,4 @@ class AtoonSettingsJournalTest {
     }
 }
 // KMK <--
+
