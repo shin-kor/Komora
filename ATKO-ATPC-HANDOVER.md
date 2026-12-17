@@ -111,3 +111,13 @@ F의 세부 분할은 다음 구현을 위한 권장 순서이며 사용자 확�
 - 최소 커밋·최소 빌드: 단계별 필요한 파일을 한 커밋으로 묶어 push하고 CI 빌드 요청까지. 사용자가 상태를 직접 확인한 후 다시 요청하므로 빌드 완료까지 반복적으로 기다리거나 폴링하지 않는다.
 - 파일 요청 시 최신 성공 artifact(PC EXE / Android arm64 APK)의 실제 ID를 확인하여 다운로드 링크 제공. 빌드 성공과 실기기 성공을 구분.
 - **새 채팅 시작 문구 예시:** “ATKO-ATPC-HANDOVER.md를 두 저장소의 main / komora-dev에서 확인하고 E-2 테스트 결과에 이어 Phase F를 소스 분석 후 개발·빌드 요청까지 진행해. 최소 커밋/빌드 원칙 유지.”
+
+## 9. 후속 진행 스냅샷 (2026-12-17)
+
+- E-2는 사용자 요청으로 정상 통과를 **가정**하여 진행했다. 실제 재실행 인증 테스트 미확인.
+- F-1a: ATPC #50, Komora #189 CI 성공. 실제 시험용 Drive 송수신 및 재실행 테스트는 아직 미확인.
+- F-1b + F-2 준비를 묶어 구현: 공통 v1 배치 규격 검증, 운영용 폴더 marker/namespace/소유자 검증, immutable 배치 전송+재조회 ACK, 별도 SQLite의 namespace-bound 송신 대기/수신 staging, event ID/sequence 충돌·중복 검사. ATPC read-only snapshot 추출 및 양쪽 최초 통합 비교 로직. 라이브 서재 변경 및 UI 연결 없음. 이번 CI 결과는 Actions에서 확인.
+- 신규 진입점: ATPC SyncWire.cs, SyncTransportStore.cs, SyncInitialPreview.cs, DriveProbe.ExchangeSync/CreateSyncFolder; ATKO AtoonSyncWire.kt, AtoonSyncTransportStore.kt, AtoonInitialPreview.kt, AtoonDriveProbe.exchangeSync. 기존 fixture 연결 테스트와 운영 전송은 별개.
+- **다음 작업:** 운영 namespace 명시적 등록/계정 결속 및 안전한 초기 snapshot 교환/preview UI, PC 실제 라이브러리 snapshot-diff 및 기존 Android journal outbox와 transport staging 연결(ACK bridge), 적용 DB/revision/inbox 원자성 및 복구, 일반 데이터 LWW와 구조 충돌 처리. 실제 데이터 동기화 및 자동 활성화는 사용자 승인 이후에만.
+- 현재 transport staging은 수신 검증 보관만 수행하며 적용 inbox가 아니다. 재실행/실기기/Drive 실패·중복 시험 및 배치 크기/히스토리 제한(256개) 개선, schema parser 상호 운용 검증이 남아있다. Drive 목록의 eventual consistency 때문에 물리적으로 동일 파일이 중복 생성될 수 있으나 staging은 같은 이벤트를 중복 적용하지 않는다. 현재 Android JSON 파서의 중복 객체 키 감지는 추가 보강 대상이다.
+- 이후에도 서로 의존하는 개발 작업을 최대한 묶어 저장소별 커밋 1회/빌드 1회 기준으로 진행하되, 데이터 변경 전 명시적 승인 및 안전성 테스트 유지.

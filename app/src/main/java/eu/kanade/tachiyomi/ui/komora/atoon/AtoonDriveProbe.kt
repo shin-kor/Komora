@@ -1,5 +1,8 @@
 package eu.kanade.tachiyomi.ui.komora.atoon
 
+// KMK -->
+import kotlinx.coroutines.ensureActive
+// KMK <--
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -30,7 +33,7 @@ internal class AtoonDriveProbe(private val token: String) {
         private const val MAX_RESPONSE = 256 * 1024
         private val jsonType = "application/json".toMediaType()
         private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
-            .callTimeout(45, TimeUnit.SECONDS).build()
+            .retryOnConnectionFailure(false).callTimeout(45, TimeUnit.SECONDS).build()
 
         private fun str(value: String) = JsonPrimitive(value)
         private fun id(value: String): String {
@@ -179,6 +182,68 @@ internal class AtoonDriveProbe(private val token: String) {
         }
         val peers = seen.values.count { it.startsWith(prefix + "atpc-") }
         return "F-1 fixture: ${if (reused) "reused" else "uploaded"}, ATPC=$peers, duplicate=$duplicates"
+    }
+    // KMK <--
+
+    // KMK -->
+    /** Explicit production API, not connected to the test button or automatic sync. */
+    suspend fun exchangeSync(journal: AtoonSyncTransportStore): Int = withContext(Dispatchers.IO) {
+        val namespace = journal.namespace
+        val folder = id(journal.folder)
+        val metadata = api("/drive/v3/files/$folder", mapOf("fields" to "id,name,description,mimeType,trashed,ownedByMe"))
+        require(metadata["id"] == JsonPrimitive(folder) && metadata["name"] == JsonPrimitive("AToon-Sync-v1") &&
+            metadata["description"] == JsonPrimitive("AToon sync v1 namespace $namespace") &&
+            metadata["mimeType"] == JsonPrimitive("application/vnd.google-apps.folder") &&
+            metadata["trashed"] == JsonPrimitive(false) && metadata["ownedByMe"] == JsonPrimitive(true)) { "Production sync folder binding mismatch" }
+        val prefix = "atoon-sync-v1-$namespace-"
+        var page: String? = null
+        var pages = 0
+        var received = 0
+        val remote = mutableMapOf<String, AtoonSyncWire.Batch>()
+        do {
+            require(++pages <= 100) { "Sync listing limit exceeded" }
+            val query = mutableMapOf(
+                "q" to "'$folder' in parents and trashed = false and name contains '$prefix'",
+                "pageSize" to "100",
+                "fields" to "nextPageToken,incompleteSearch,files(id,name,size,mimeType)",
+            )
+            page?.let { query["pageToken"] = it }
+            val result = api("/drive/v3/files", query)
+            require(result["incompleteSearch"] != JsonPrimitive(true)) { "Incomplete sync listing" }
+            for (entry in result.getValue("files").jsonArray) {
+                val file = entry.jsonObject
+                val name = file.getValue("name").jsonPrimitive.content
+                if (!name.startsWith(prefix)) continue
+                val size = file["size"]?.jsonPrimitive?.content?.toLongOrNull()
+                require(file["mimeType"] == JsonPrimitive("application/json") && size != null && size in 1L..AtoonSyncWire.MAX_BYTES.toLong())
+                require(remote.size < 256 || name in remote) { "Sync batch history limit exceeded" }
+                val data = api("/drive/v3/files/${id(file.getValue("id").jsonPrimitive.content)}", mapOf("alt" to "media"))
+                val batch = AtoonSyncWire.parse(data.toString(), namespace, name)
+                val previous = remote.put(name, batch)
+                require(previous == null || previous.payload == batch.payload) { "Conflicting remote batch" }
+            }
+            page = result["nextPageToken"]?.jsonPrimitive?.content
+        } while (!page.isNullOrEmpty())
+        for (batch in remote.values.sortedWith(compareBy({ it.writer }, { it.first }))) {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (batch.writer == journal.writer) journal.acknowledge(batch) else received += journal.stage(batch)
+        }
+        for (batch in journal.pending()) {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            val meta = JsonObject(mapOf(
+                "name" to JsonPrimitive(batch.name),
+                "parents" to kotlinx.serialization.json.JsonArray(listOf(JsonPrimitive(folder))),
+                "mimeType" to JsonPrimitive("application/json"),
+            ))
+            val multipart = MultipartBody.Builder().setType("multipart/related".toMediaType())
+                .addPart(json(meta)).addPart(json(batch.payload)).build()
+            val uploaded = api("/upload/drive/v3/files", mapOf("uploadType" to "multipart", "fields" to "id"), multipart)
+            val data = api("/drive/v3/files/${id(uploaded.getValue("id").jsonPrimitive.content)}", mapOf("alt" to "media"))
+            val confirmed = AtoonSyncWire.parse(data.toString(), namespace, batch.name)
+            require(confirmed.payload == batch.payload) { "Upload verification failed" }
+            journal.acknowledge(batch)
+        }
+        received
     }
     // KMK <--
 }
