@@ -1,9 +1,8 @@
 package eu.kanade.tachiyomi.ui.komora.atoon
 
 // KMK -->
-import kotlinx.coroutines.ensureActive
-// KMK <--
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -21,6 +20,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.ByteArrayOutputStream
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+// KMK <--
 
 internal class AtoonDriveUnauthorized : IllegalStateException("Google 인증 갱신 필요")
 
