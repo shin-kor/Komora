@@ -364,7 +364,7 @@ internal object AtoonSyncJournal {
         if (baseline["pending"]?.jsonArray?.isNotEmpty() != false) return false
         val own = groupDelta(local) ?: return false
         val peer = groupDelta(incoming) ?: return false
-        if (own.id != peer.id || own.before != peer.before || own.members.isEmpty() && peer.members.isEmpty()) return false
+        if (own.id != peer.id || own.before != peer.before || (own.members.isEmpty() && peer.members.isEmpty())) return false
         val oldExpected = local.getValue("expected").jsonObject
         val newExpected = incoming.getValue("expected").jsonObject
         if (oldExpected["group/${own.id}"] != newExpected["group/${own.id}"]) return false

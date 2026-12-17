@@ -226,3 +226,6 @@ F의 세부 분할은 다음 구현을 위한 권장 순서이며 사용자 확�
 - PC는 현재 구조를 유지하고 상대 전용 membership의 revision만 상대 이벤트로 갱신하며, 모바일은 PC 그룹 descriptor와 회원 변경 + 로컬 전용 변경의 역변환을 기존 복구 journal로 원자 적용한다. 실제 수신 원문은 inbox에 보존하고 PC 변경 경로는 PC revision, 모바일 전용 경로는 모바일 revision으로 수렴한다. 실제 원본 파일은 삭제하지 않는다. 이미 같은 단편 membership이면 로컬 사용자 이름을 불필요하게 초기화하지 않는다. PC의 모바일 전용 단편 이름 복원 patch는 outbox에 기록되므로 필요 시 PC와 모바일 추가 수동 동기화 요구.
 - 양쪽 순수 regression/PC smoke에 그룹 해제 vs 회차 추가, 대표 변경 vs 회차 추가, revision 불일치, 원본 삭제 충돌 거부를 추가했다. 로컬 전체 SDK/Gradle 환경 부재로 실제 CI 결과 및 실기기 검증은 별도 확인한다.
 - 남은 범위: 여러 그룹 재편과 서재 원본 삭제·후속 경합의 일반 수동 복구 (자동 건너뛰기 금지), 양쪽 durable ACK와 복구 가능한 checkpoint 기반 이력 정리, 대량 운용/최종 안정화 및 실기기 시험. Drive 이력 자동 삭제 없음.
+
+### 21-1. ATKO #204 빌드 수정
+- ATPC #64 CI 성공 확인. ATKO #204는 APK 컴파일 이전 `:app:spotlessKotlinApply` 단계에서 실패했다. `AtoonSyncJournal.kt:367`의 ktlint `mixed-condition-operators` 오류로, 기존 논리의 AND 하위 조건에 괄호만 추가했다. 동기화 동작 및 검증 조건 변경 없음. ATKO만 재빌드 요청하며 APK/JVM 테스트 결과는 새 CI에서 확인한다.
