@@ -564,6 +564,10 @@ internal object AtoonUserData {
                 "기존 동기화 연결 정보와 일치하지 않습니다."
             }
             AtoonSyncTransportStore(context, binding.namespace, binding.folder, writer).use { transport ->
+                val state = checkNotNull(db.syncState())
+                db.validateManualHistory(state)
+                val appliedBefore = db.appliedThrough(registered.peerWriter)
+                transport.validateLocalHistory(db.uploadedThrough(), state.next - 1, registered.peerWriter, appliedBefore)
                 val outgoing = manualCheckpoint(context, db, registered)
                 transport.queueEvents(outgoing)
                 probe.exchangeSync(transport, registered.peerWriter)
@@ -587,7 +591,16 @@ internal object AtoonUserData {
                     mangaWorks.value = AtoonLibraryRepository.workStats(db)
                 }
                 val uploaded = db.uploadedThrough()
-                val peerApplied = probe.exchangeReceipt(transport, registered.peerWriter, db.appliedThrough(registered.peerWriter), uploaded)
+                val peerApplied = try {
+                    probe.exchangeReceipt(transport, registered.peerWriter, db.appliedThrough(registered.peerWriter), uploaded)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: AtoonDriveUnauthorized) {
+                    throw e
+                } catch (e: Exception) {
+                    val detail = if (e is IllegalStateException || e is IllegalArgumentException) e.message.orEmpty() else "연결 또는 응답 오류"
+                    throw IllegalStateException("변경 데이터 처리 완료 후 상대 적용 확인 실패. 다시 동기화하세요. $detail", e)
+                }
                 Triple(outgoing.sumOf { it.events.size }, received, peerApplied?.let { uploaded - it })
             }
         } }

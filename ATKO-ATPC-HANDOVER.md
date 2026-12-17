@@ -1,16 +1,16 @@
 # ATKO · ATPC 개발 인수인계
 
-기준일: 2026-12-17 (KST). 이 문서는 두 앱의 연계 개발을 재개하기 위한 상태 스냅샷이다. **소스 기준으로 다시 분석하고 진행하되, 미검증 기능을 완료했다고 판단하지 않는다.**
+기준일: 2026-12-18 (KST). 이 문서는 두 앱의 연계 개발을 재개하기 위한 상태 스냅샷이다. **소스 기준으로 다시 분석하고 진행하되, 미검증 기능을 완료했다고 판단하지 않는다.**
 
 ## 1. 저장소 및 빌드
 
 | 구분 | 저장소 / 실제 개발 브랜치 | 기능 기준 커밋 | 마지막 확인된 빌드 |
 |---|---|---|---|
-| ATPC (AToon-PC, Windows WPF .NET 8) | [shin-kor/AToon-PC](https://github.com/shin-kor/AToon-PC/tree/main) / main | 6e67503050dab7887a6094d7750f00f2a6ae052a | [#64 성공](https://github.com/shin-kor/AToon-PC/actions/runs/50073619739) |
-| ATKO (Komora Android 내 Atoon 전용 기능) | [shin-kor/Komora](https://github.com/shin-kor/Komora/tree/komora-dev) / **komora-dev** | 3d9b1733ccade7c9688aa1faf0731c697b7cff88 | [#205 성공](https://github.com/shin-kor/Komora/actions/runs/50074686499) |
+| ATPC (AToon-PC, Windows WPF .NET 8) | [shin-kor/AToon-PC](https://github.com/shin-kor/AToon-PC/tree/main) / main | 31ada443c4de20a516d34689e7396a8c9f3ab795 | [#65 성공](https://github.com/shin-kor/AToon-PC/actions/runs/50079568109) |
+| ATKO (Komora Android 내 Atoon 전용 기능) | [shin-kor/Komora](https://github.com/shin-kor/Komora/tree/komora-dev) / **komora-dev** | 89bc18354a1bc9b7ec1bc7bd72121283233b1337 | [#206 성공](https://github.com/shin-kor/Komora/actions/runs/50079561914) |
 
 - Komora의 master는 개발 대상이 아니다. 기존 Komikku 백업 Google Drive 기능과 Atoon 전용 동기화를 혼동하지 않는다.
-- 배포: PC [EXE artifact](https://github.com/shin-kor/AToon-PC/actions/runs/50073619739/artifacts/17126181244), Android [arm64 APK artifact](https://github.com/shin-kor/Komora/actions/runs/50074686499/artifacts/17127191105). GitHub 로그인 필요, 보존 기간 만료 가능. 이 링크는 기능 기준 빌드이며 문서 커밋과 무관하다.
+- 배포: PC [EXE artifact](https://github.com/shin-kor/AToon-PC/actions/runs/50079568109/artifacts/17130140355), Android [arm64 APK artifact](https://github.com/shin-kor/Komora/actions/runs/50079561914/artifacts/17129396057). GitHub 로그인 필요, 보존 기간 만료 가능. 이 링크는 기능 기준 빌드이며 문서 커밋과 무관하다.
 - 양쪽 빌드 성공은 CI 기준. E-2 실제 재시작/갱신 검증 결과는 아직 사용자에게서 확인받지 못했다.
 
 ## 2. 목표 및 사용자 확정 요구사항
@@ -238,3 +238,12 @@ F의 세부 분할은 다음 구현을 위한 권장 순서이며 사용자 확�
 - SQLite의 업로드 완료 커서 조회에 부분 인덱스, inbox의 writer 조회를 PK 범위 검색으로 변경. 기존 sync_state 기준점/불변 원문/수신·송신 이력 및 version cache 유지. 확인 이력은 기기별 작은 요약 JSON으로 집약하되 **기존 이벤트 원문의 물리 압축/삭제 및 체크포인트 기반 재생 생략은 실기기 검증 없는 상태에서 도입하지 않는다**. 현재 50,000 항목/100페이지/512 KiB 단일 구조 이벤트 안전 상한 유지; 상한 초과는 중단한다. 대량 실측 및 네트워크 시험 미실시. 무제한 이력 운용을 보장하지 않는다.
 - PC startup smoke 및 Android JVM receipt 식별/검증 테스트 추가. 로컬 SQLite 쿼리(빈 큐/부분 ACK/완료/서로 다른 writer/누락 sequence)와 XML 파싱 검증. 전체 SDK/Gradle/.NET 부재로 실제 CI 및 실기기 테스트는 별도 확인.
 - 남은 **한 차수**: 전체 소스의 결함/경계/복구 처리 점검, 필요한 오류 수정 및 마지막 CI. 이후 사용자 실기기 테스트 및 발견된 버그 수정만 수행한다. 자동으로 충돌을 강제 해결하거나 기존 Drive 이벤트를 삭제하는 추가 기능 차수는 계획하지 않는다.
+
+## 23. 최종 안정화 및 개발 범위 종료 (2026-12-18, 2/2차수)
+
+- 직전 ATPC #65 / ATKO #206 CI 성공 확인. 최신 소스의 동기화 기준점/저널/outbox/inbox/전송/복구/구조 적용 및 수신 확인 흐름 검토. 이전 로컬 작업 사본과 다른 파일은 실제 최신 브랜치 파일로 다시 검토했다.
+- 수정: 수동 동기화 전 서재 outbox의 연속 번호와 next, inbox 적용 커서의 연속성, 별도 transport의 queued/staged 커서가 서재 DB 범위에 맞는지 검증. 독립 DB 복원·손상·이력 누락 발견 시 전송/생성 전에 안전 중단; DB나 Drive를 초기화하지 않는다. staged page의 연속 순서를 확인하여 누락/중복/overflow를 적용 전에 거부한다. receipt 교환 실패 시 이미 변경 데이터가 처리되었을 수 있음을 명확히 안내하며 재동기화 시 기존 inbox를 재사용한다. 인증 만료/취소 처리는 유지.
+- 테스트: PC smoke의 transport 재실행·범위 불일치·누락 이벤트 거부, Android JVM의 연속 sequence 및 overflow 검증 추가. 로컬 SQLite 커서/범위 시나리오 및 XML 검증 통과. 전체 프로젝트 SDK/Gradle/.NET 실행 환경 부재로 최종 컴파일/회귀 테스트는 이번 CI 결과 확인 필요.
+- 제품 범위 종료 기준: 명시 수동 동기화만, JSON 변경 이력만 공유, 이미지/ZIP/읽기 횟수·진도/다운로드 위치·유무 기기별 독립. 특수 복합 충돌은 안내 및 안전 중단하고 강제 해결/skip/자동 복구를 하지 않는다. 기존 Drive 원문은 보존하며 물리 압축·삭제, 체크포인트로의 이력 대체, 무제한 이력 지원은 이번 개발에서 제외한다. 상한은 기존 유지. 독립 DB 복원 시 자동 복구/모든 손상 탐지 보장 없음.
+- **이후 신규 개발 차수를 추가하지 않는다.** 최종 CI 성공 뒤 사용자 실기기 검증 단계로 전환. 설치는 양쪽 최신 성공 artifact로 함께 업데이트하고 기존 namespace/DB 유지. 검증 전 중요한 데이터와 동일 시점의 서재/전송 DB 백업 권장; 개인 Drive JSON은 수정/삭제하지 않는다.
+- 실기기 검증 체크리스트: (1) 기존 Drive 인증 및 앱 재실행 (2) 양방향 서재 등록/미다운로드 표시→각 기기에서 다운로드 (3) 제목/회차명/별점/선호 정보 양방향 (4) 병합·분리·대표·정렬·별칭 및 동시 충돌 승인 (5) 목록 삭제 후 파일/읽기 이력 보존 및 재스캔 부활 방지 (6) 네트워크 끊김/재시작/재시도/중복 방지 (7) 상대 적용 대기 건수 및 2500개 이상 대량 환경. 결과에 따라 확인된 버그만 수정. 빌드 성공과 실기기 검증 완료를 구분한다.

@@ -172,15 +172,32 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
         it.getLong(0)
     }
 
+    fun validateManualHistory(state: SyncState) {
+        readableDatabase.rawQuery("SELECT COUNT(*),COALESCE(MIN(seq),0),COALESCE(MAX(seq),0) FROM sync_outbox", null).use {
+            check(it.moveToFirst())
+            val count = it.getLong(0)
+            val first = it.getLong(1)
+            val last = it.getLong(2)
+            check(state.next > 0 && last == state.next - 1 && count == last && (count == 0L || first == 1L)) {
+                "로컬 송신 이력이 연속적이지 않습니다. 동기화를 중단합니다. DB 백업 상태를 확인하세요."
+            }
+        }
+    }
+
     fun appliedThrough(peer: String): Long {
         val prefix = "$peer:"
         return readableDatabase.rawQuery(
-            "SELECT COUNT(*),COALESCE(MAX(CAST(substr(event_id,?) AS INTEGER)),0) FROM sync_inbox WHERE event_id >= ? AND event_id < ?",
-            arrayOf((prefix.length + 1).toString(), prefix, "$peer;"),
+            "SELECT COUNT(*),COALESCE(MIN(CAST(substr(event_id,?) AS INTEGER)),0),COALESCE(MAX(CAST(substr(event_id,?) AS INTEGER)),0) FROM sync_inbox WHERE event_id >= ? AND event_id < ?",
+            arrayOf((prefix.length + 1).toString(), (prefix.length + 1).toString(), prefix, "$peer;"),
         ).use {
             check(it.moveToFirst())
-            val last = it.getLong(1)
-            if (it.getLong(0) == last) last else 0L
+            val count = it.getLong(0)
+            val first = it.getLong(1)
+            val last = it.getLong(2)
+            check(count == last && (count == 0L || first == 1L)) {
+                "로컬 적용 이력이 연속적이지 않습니다. 동기화를 중단합니다. DB 백업 상태를 확인하세요."
+            }
+            last
         }
     }
     // KMK <--

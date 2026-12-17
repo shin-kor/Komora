@@ -456,6 +456,14 @@ internal object AtoonSyncJournal {
         return JsonObject(trial + ("membership" to JsonObject(membership.filterValues { it != removed() })))
     }
 
+    // KMK -->
+    fun requireNext(after: Long, seq: Long) {
+        check(after >= 0 && after != Long.MAX_VALUE && seq == after + 1) {
+            "수신 이벤트 순서가 연속적이지 않습니다. 동기화를 중단합니다."
+        }
+    }
+    // KMK <--
+
     fun updateRevisions(revisions: JsonObject, event: JsonObject): JsonObject {
         // KMK -->
         val next = revisions.toMutableMap()

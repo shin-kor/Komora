@@ -109,6 +109,20 @@ internal class AtoonSyncTransportStore(
         AtoonSyncWire.pack(namespace, "atko", writer, fresh).forEach(::queue)
     }
 
+    // KMK -->
+    @Synchronized
+    fun validateLocalHistory(uploaded: Long, generated: Long, peer: String, applied: Long) = transaction { db ->
+        val queued = number(db, "SELECT COALESCE(MAX(last_seq),0) FROM outgoing")
+        val covered = number(db, "SELECT COALESCE(SUM(last_seq-first_seq+1),0) FROM outgoing")
+        val staged = number(db, "SELECT COALESCE(MAX(seq),0) FROM incoming WHERE writer=?", peer)
+        val stagedCount = number(db, "SELECT COUNT(*) FROM incoming WHERE writer=?", peer)
+        check(uploaded >= 0 && generated >= uploaded && queued in uploaded..generated && covered == queued &&
+            applied in 0L..staged && stagedCount == staged) {
+            "서재 DB와 전송 DB의 변경 이력이 일치하지 않습니다. 두 DB의 백업 상태를 확인하세요."
+        }
+    }
+    // KMK <--
+
     @Synchronized
     fun pending(): List<AtoonSyncWire.Batch> = transaction { db ->
         db.rawQuery("SELECT name,payload FROM outgoing WHERE acked=0 ORDER BY first_seq", null).use {
@@ -161,7 +175,18 @@ internal class AtoonSyncTransportStore(
             "SELECT payload FROM incoming WHERE writer=? AND seq>? ORDER BY seq LIMIT 128",
             arrayOf(peer, after.toString()),
         ).use {
-            buildList { while (it.moveToNext()) add(Json.parseToJsonElement(it.getString(0)).jsonObject) }
+            // KMK -->
+            buildList {
+                var cursor = after
+                while (it.moveToNext()) {
+                    val event = Json.parseToJsonElement(it.getString(0)).jsonObject
+                    val seq = AtoonSyncJournal.str(event, "seq").toLong()
+                    AtoonSyncJournal.requireNext(cursor, seq)
+                    cursor = seq
+                    add(event)
+                }
+            }
+            // KMK <--
         }
     }
 
