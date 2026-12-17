@@ -6,11 +6,11 @@
 
 | 구분 | 저장소 / 실제 개발 브랜치 | 기능 기준 커밋 | 마지막 확인된 빌드 |
 |---|---|---|---|
-| ATPC (AToon-PC, Windows WPF .NET 8) | [shin-kor/AToon-PC](https://github.com/shin-kor/AToon-PC/tree/main) / main | 87042c8d085cabe2707b588f262b33fdb4fd5df1 | [#62 성공](https://github.com/shin-kor/AToon-PC/actions/runs/49983851245) |
-| ATKO (Komora Android 내 Atoon 전용 기능) | [shin-kor/Komora](https://github.com/shin-kor/Komora/tree/komora-dev) / **komora-dev** | 3f4c7dabebcd5f8f615b706db7f57643b86bb6c1 | [#202 성공](https://github.com/shin-kor/Komora/actions/runs/49985125806) |
+| ATPC (AToon-PC, Windows WPF .NET 8) | [shin-kor/AToon-PC](https://github.com/shin-kor/AToon-PC/tree/main) / main | 671a193168311b723085b27b51057289051f9c17 | [#63 성공](https://github.com/shin-kor/AToon-PC/actions/runs/50071093979) |
+| ATKO (Komora Android 내 Atoon 전용 기능) | [shin-kor/Komora](https://github.com/shin-kor/Komora/tree/komora-dev) / **komora-dev** | 7c5cf0ba04da996ee1d6f09dba85f9778ffddd7d | [#203 성공](https://github.com/shin-kor/Komora/actions/runs/50071089869) |
 
 - Komora의 master는 개발 대상이 아니다. 기존 Komikku 백업 Google Drive 기능과 Atoon 전용 동기화를 혼동하지 않는다.
-- 배포: PC [EXE artifact](https://github.com/shin-kor/AToon-PC/actions/runs/49983851245/artifacts/17084331295), Android [arm64 APK artifact](https://github.com/shin-kor/Komora/actions/runs/49985125806/artifacts/17085630292). GitHub 로그인 필요, 보존 기간 만료 가능. 이 링크는 기능 기준 빌드이며 문서 커밋과 무관하다.
+- 배포: PC [EXE artifact](https://github.com/shin-kor/AToon-PC/actions/runs/50071093979/artifacts/17124674904), Android [arm64 APK artifact](https://github.com/shin-kor/Komora/actions/runs/50071089869/artifacts/17125476020). GitHub 로그인 필요, 보존 기간 만료 가능. 이 링크는 기능 기준 빌드이며 문서 커밋과 무관하다.
 - 양쪽 빌드 성공은 CI 기준. E-2 실제 재시작/갱신 검증 결과는 아직 사용자에게서 확인받지 못했다.
 
 ## 2. 목표 및 사용자 확정 요구사항
@@ -218,3 +218,11 @@ F의 세부 분할은 다음 구현을 위한 권장 순서이며 사용자 확�
 - PC의 복원 대상 단편 사용자 이름·별칭은 명시 null을 포함한 일반 metadata patch 두 건으로 outbox에 원자적으로 보존한다(기존 필드별 LWW 유지). 추가 전송 대기를 PC 상태에 표시하며 **양쪽 승인 → PC 다시 동기화 → ATKO 다시 동기화**해야 이름까지 반영된다. 이후 더 최신 수정은 기존 LWW 대상이고, 그사이 재병합 등 구조 변경이 있으면 안전 중단될 수 있다. 한쪽만 승인하면 양쪽 수렴을 보장하지 않는다.
 - PC smoke에 일부 중첩 승인/중복 수신/단편 이름 복원 저널, Android 순수 테스트에 동일·중첩·분리 집합 및 revision 불일치, 단편 복원 후 구조 및 revision 검증을 추가했다. 전체 SDK/체크아웃이 없는 현 환경에서 CI 외 컴파일과 기기 검증은 미실시.
 - 남은 작업: 기존 그룹의 병합·분리·삭제 등 복합 경합과 범용 수동 복구, durable ACK와 복구 가능한 checkpoint 기반 장기 이력 압축, 최종 안정화 및 실제 기기 테스트. Drive 이력은 자동 삭제하지 않는다.
+
+## 21. F-4b 후속: 기존 단일 그룹의 비파괴 구조 경합 (2026-12-17)
+
+- 직전 ATPC #63 / ATKO #203 CI 성공 확인. 자동 동기화 제외, 실기기 검증 보류.
+- 동일 기존 그룹 UUID에서 회차 추가·분리(전체 병합 해제 포함)·대표/순서/이름 변경이 경합한 경우 PC 우선 명시 승인을 지원한다. 두 불변 이벤트에서 이전 회차 구성을 역산하여 동일 집합 및 그룹 expected revision 일치를 검증하고, 로컬 최신 실제 outbox/현재 경로 revision 일치, 겹치는 membership expected 일치 및 상대 전용 membership 현재 상태/revision 일치를 요구한다. 서재에서 원본을 제거하는 membership removed 및 여러 그룹 UUID가 포함된 구조 이벤트는 이 경로에서 거부한다.
+- PC는 현재 구조를 유지하고 상대 전용 membership의 revision만 상대 이벤트로 갱신하며, 모바일은 PC 그룹 descriptor와 회원 변경 + 로컬 전용 변경의 역변환을 기존 복구 journal로 원자 적용한다. 실제 수신 원문은 inbox에 보존하고 PC 변경 경로는 PC revision, 모바일 전용 경로는 모바일 revision으로 수렴한다. 실제 원본 파일은 삭제하지 않는다. 이미 같은 단편 membership이면 로컬 사용자 이름을 불필요하게 초기화하지 않는다. PC의 모바일 전용 단편 이름 복원 patch는 outbox에 기록되므로 필요 시 PC와 모바일 추가 수동 동기화 요구.
+- 양쪽 순수 regression/PC smoke에 그룹 해제 vs 회차 추가, 대표 변경 vs 회차 추가, revision 불일치, 원본 삭제 충돌 거부를 추가했다. 로컬 전체 SDK/Gradle 환경 부재로 실제 CI 결과 및 실기기 검증은 별도 확인한다.
+- 남은 범위: 여러 그룹 재편과 서재 원본 삭제·후속 경합의 일반 수동 복구 (자동 건너뛰기 금지), 양쪽 durable ACK와 복구 가능한 checkpoint 기반 이력 정리, 대량 운용/최종 안정화 및 실기기 시험. Drive 이력 자동 삭제 없음.

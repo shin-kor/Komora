@@ -385,22 +385,21 @@ internal object AtoonUserData {
             if (expected.any { (path, rev) -> !j.revisionMatches(clocks, path, rev) }) {
                 val same = j.equivalent(baseline, changes) && j.equivalent(captured, changes)
                 val localRevision = changes.firstOrNull {
-                    j.str(it, "entity") == "membership" && !j.revisionMatches(clocks, j.path(it), expected.getValue(j.path(it)))
+                    !j.revisionMatches(clocks, j.path(it), expected.getValue(j.path(it))) &&
+                        clocks[j.path(it)]?.jsonPrimitive?.content?.startsWith("${state.writer}:") == true
                 }?.let { clocks[j.path(it)] }?.jsonPrimitive?.content
                 val localEvent = localRevision?.takeIf { it.startsWith("${state.writer}:") }?.substringAfter(':')?.toLongOrNull()
                     ?.let(db::syncOutboxEvent)?.let(j::parse)?.takeIf { j.str(it, "eventId") == localRevision }
-                val concurrent = if (same || localEvent == null || captured["pending"]?.jsonArray?.isNotEmpty() != false ||
-                    captured["membership"] != baseline["membership"] || captured["group"] != baseline["group"]) {
-                    null
-                } else {
-                    j.concurrentMergeGroup(baseline, event, localEvent, clocks)
-                }
+                val eligible = !same && captured["pending"]?.jsonArray?.isEmpty() == true &&
+                    captured["membership"] == baseline["membership"] && captured["group"] == baseline["group"]
+                val concurrent = if (eligible && localEvent != null) j.concurrentMergeGroup(baseline, event, localEvent, clocks) else null
+                val existing = eligible && localEvent != null && concurrent == null && j.concurrentExistingGroup(baseline, event, localEvent, clocks)
                 val claimed = changes.filter { j.str(it, "entity") == "membership" }.map { j.str(it, "key") }.toSet()
                 val ownMembers = concurrent?.let { j.section(baseline, "group").getValue(it).jsonObject.getValue("members").jsonArray
                     .map { m -> j.str(m.jsonObject, "originalId") }.toSet() }.orEmpty()
                 val released = if (concurrent == null) emptySet() else ownMembers - claimed
                 val overlap = concurrent != null && ownMembers != claimed
-                val mode = if (same) "equivalent" else if (concurrent != null) (if (overlap) "pc-overlap" else "pc-merge") else if (j.canPreferPc(baseline, captured, changes, clocks, state.writer)) "pc" else "blocked"
+                val mode = if (same) "equivalent" else if (concurrent != null) (if (overlap) "pc-overlap" else "pc-merge") else if (existing) "pc-existing" else if (j.canPreferPc(baseline, captured, changes, clocks, state.writer)) "pc" else "blocked"
                 val token = java.security.MessageDigest.getInstance("SHA-256")
                     .digest("$id|$mode|${state.snapshot}|${state.revisions}".toByteArray(Charsets.UTF_8))
                     .joinToString("") { "%02x".format(it.toInt() and 0xff) }
@@ -419,6 +418,11 @@ internal object AtoonUserData {
                 if (concurrent != null) {
                     val target = j.planConcurrentMerge(baseline, event, concurrent, clocks)
                     clocks["retired-merge/$concurrent"] = clocks.getValue("group/$concurrent")
+                    AtoonSyncStructure.apply(db, baseline, target, event, j.updateRevisions(JsonObject(clocks), event))
+                    return true
+                }
+                if (existing) {
+                    val target = j.planExistingGroupConflict(baseline, event, checkNotNull(localEvent), clocks)
                     AtoonSyncStructure.apply(db, baseline, target, event, j.updateRevisions(JsonObject(clocks), event))
                     return true
                 }

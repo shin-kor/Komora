@@ -181,6 +181,54 @@ class AtoonSettingsJournalTest {
     }
 
     @Test
+    fun existingGroupSplitVersusAddAndRenameConverge() {
+        val peer = "00000000-0000-4000-8000-000000000002"
+        val group = "00000000-0000-4000-8000-000000000003"
+        var base = j.parse("""{"schemaVersion":1,"source":"atko","pending":[],"membership":{},"group":{},"original":{},"standalone":{},"rating":{},"preference":{}}""")
+        for (id in 1..3) {
+            base = j.setSection(base, "original", "atoon:$id", j.parse("""{"title":"Original $id","sourceUrl":"https://example.com/$id.html"}"""))
+            base = j.setStandalone(base, "atoon:$id", j.parse("""{"state":"standalone","groupId":null}"""))
+        }
+        fun grouped(vararg ids: Int): kotlinx.serialization.json.JsonObject {
+            val members = ids.joinToString(",") { """{"originalId":"atoon:$it","alias":null}""" }
+            var snapshot = j.setSection(base, "group", group, j.parse("""{"title":"Group","representative":"atoon:${ids.first()}","members":[$members]}"""))
+            for (id in ids) {
+                snapshot = j.setSection(snapshot, "membership", "atoon:$id", j.parse("""{"state":"grouped","groupId":"$group"}"""))
+                snapshot = j.setSection(snapshot, "standalone", "atoon:$id", null)
+            }
+            return snapshot
+        }
+        val start = grouped(1, 2)
+        val revisions = j.objectOf()
+        val split = j.event(writer, 1, "2026-12-17T00:00:00Z", true, j.groupChanges(start, base), revisions)
+        val add = j.event(peer, 1, "2026-12-17T00:00:00Z", true, j.groupChanges(start, grouped(1, 2, 3)), revisions)
+        val splitState = j.planGroupStructure(start, split, revisions)
+        val addState = j.planGroupStructure(start, add, revisions)
+        val splitClocks = j.updateRevisions(revisions, split)
+        val addClocks = j.updateRevisions(revisions, add)
+        assertTrue(j.concurrentExistingGroup(splitState, add, split, splitClocks))
+        assertTrue(j.concurrentExistingGroup(addState, split, add, addClocks))
+        val targetSplit = j.planExistingGroupConflict(addState, split, add, addClocks)
+        val targetAdd = j.planExistingGroupConflict(splitState, add, split, splitClocks)
+        assertEquals(splitState["group"], targetSplit["group"])
+        assertEquals(splitState["membership"], targetSplit["membership"])
+        assertEquals(splitState["standalone"], targetSplit["standalone"])
+        assertEquals(addState["group"], targetAdd["group"])
+        assertEquals(addState["membership"], targetAdd["membership"])
+        assertEquals(base["original"], targetAdd["original"])
+        val renamed = grouped(2, 1)
+        val rename = j.event(writer, 1, "2026-12-17T00:00:00Z", true, j.groupChanges(start, renamed), revisions)
+        assertTrue(j.concurrentExistingGroup(addState, rename, add, addClocks))
+        val targetRename = j.planExistingGroupConflict(addState, rename, add, addClocks)
+        assertEquals(renamed["group"], targetRename["group"])
+        assertEquals(renamed["membership"], targetRename["membership"])
+        assertFalse(j.concurrentExistingGroup(splitState, add, split, splitClocks + ("membership/atoon:3" to j.text("$writer:2"))))
+        val removed = j.setSection(base, "membership", "atoon:1", null)
+        val removal = j.event(writer, 1, "2026-12-17T00:00:00Z", true, j.groupChanges(start, removed), revisions)
+        assertFalse(j.concurrentExistingGroup(addState, removal, add, addClocks))
+    }
+
+    @Test
     fun equivalentRevisionsAreAcceptedOnlyUntilNextChange() {
         val path = "group/00000000-0000-4000-8000-000000000002"
         val own = j.text("$writer:1")

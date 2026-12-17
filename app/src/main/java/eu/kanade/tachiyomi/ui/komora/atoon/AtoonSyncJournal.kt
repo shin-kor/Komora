@@ -335,6 +335,79 @@ internal object AtoonSyncJournal {
         return planGroupStructure(baseline, plan, JsonObject(clocks))
     }
 
+    private data class GroupDelta(val id: String, val before: Set<String>, val after: Set<String>, val members: List<JsonObject>)
+
+    private fun groupDelta(event: JsonObject): GroupDelta? {
+        if (str(event, "kind") != "structure") return null
+        val edits = event.getValue("changes").jsonArray.map { it.jsonObject }
+        val group = edits.singleOrNull { str(it, "entity") == "group" } ?: return null
+        val key = str(group, "key")
+        val after = if (str(group, "op") == "delete") emptySet() else
+            group.getValue("value").jsonObject.getValue("members").jsonArray.map { str(it.jsonObject, "originalId") }.toSet()
+        val before = after.toMutableSet()
+        val members = edits.filter { str(it, "entity") == "membership" }
+        if (edits.size != members.size + 1) return null
+        for (member in members) {
+            val oid = str(member, "key")
+            val value = member.getValue("value").jsonObject
+            when (str(value, "state")) {
+                "grouped" -> if (str(value, "groupId") != key || oid !in after || !before.remove(oid)) return null
+                "standalone" -> if (oid in after || !before.add(oid)) return null
+                else -> return null
+            }
+        }
+        return if (before.size >= 2) GroupDelta(key, before, after, members) else null
+    }
+
+    // Same existing UUID, same reconstructed base roster; only non-destructive membership changes.
+    fun concurrentExistingGroup(baseline: JsonObject, incoming: JsonObject, local: JsonObject, clocks: Map<String, JsonElement>): Boolean {
+        if (baseline["pending"]?.jsonArray?.isNotEmpty() != false) return false
+        val own = groupDelta(local) ?: return false
+        val peer = groupDelta(incoming) ?: return false
+        if (own.id != peer.id || own.before != peer.before || own.members.isEmpty() && peer.members.isEmpty()) return false
+        val oldExpected = local.getValue("expected").jsonObject
+        val newExpected = incoming.getValue("expected").jsonObject
+        if (oldExpected["group/${own.id}"] != newExpected["group/${own.id}"]) return false
+        val edits = local.getValue("changes").jsonArray.map { it.jsonObject }
+        if (!equivalent(baseline, edits) || edits.any { clocks[path(it)] != local["eventId"] }) return false
+        val localPaths = own.members.map(::path).toSet()
+        for (member in peer.members) {
+            val path = path(member)
+            val key = str(member, "key")
+            if (path in localPaths) {
+                if (oldExpected[path] != newExpected[path]) return false
+            } else {
+                if ((clocks[path] ?: JsonNull) != newExpected[path] || key !in section(baseline, "original")) return false
+                val current = section(baseline, "membership")[key]?.jsonObject ?: return false
+                if (key in peer.before) {
+                    if (str(current, "state") != "grouped" || str(current, "groupId") != own.id) return false
+                } else if (str(current, "state") != "standalone") return false
+            }
+        }
+        return true
+    }
+
+    fun planExistingGroupConflict(baseline: JsonObject, incoming: JsonObject, local: JsonObject, clocks: Map<String, JsonElement>): JsonObject {
+        require(concurrentExistingGroup(baseline, incoming, local, clocks))
+        val own = checkNotNull(groupDelta(local))
+        val peer = checkNotNull(groupDelta(incoming))
+        val changes = incoming.getValue("changes").jsonArray.map { it.jsonObject }
+        val claimed = peer.members.map { str(it, "key") }.toSet()
+        val undo = own.members.filter { str(it, "key") !in claimed }.map { member ->
+            val key = str(member, "key")
+            val grouped = key in peer.after
+            change("membership", key, "put", objectOf("state" to text(if (grouped) "grouped" else "standalone"),
+                "groupId" to if (grouped) text(peer.id) else JsonNull))
+        }
+        // Avoid resetting custom names when the same membership has already been applied locally.
+        val edits = (changes + undo).filter {
+            str(it, "entity") != "membership" || section(baseline, "membership")[str(it, "key")] != it["value"]
+        }
+        val expected = edits.associate { path(it) to (clocks[path(it)] ?: JsonNull) }
+        val plan = JsonObject(incoming + mapOf("changes" to JsonArray(edits), "expected" to JsonObject(expected)))
+        return planGroupStructure(baseline, plan, JsonObject(clocks))
+    }
+
     fun describeConflict(baseline: JsonObject, changes: List<JsonObject>): String {
         fun describe(value: JsonObject, entity: String): String {
             if (entity != "group") return str(value, "state")
