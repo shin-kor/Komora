@@ -313,8 +313,8 @@ internal object AtoonUserData {
             j.advanceStructure(clocks, j.path(change), event.getValue("eventId"))
             baseline = j.setStandalone(baseline, key, change.getValue("value").jsonObject)
         }
-        val structure = j.groupChanges(baseline, captured)
-        if (structure.isNotEmpty()) {
+        val structuralChanges = j.groupChanges(baseline, captured)
+        for (structure in j.structureComponents(baseline, captured, structuralChanges)) {
             val event = j.event(state.writer, state.next + events.size, java.time.Instant.now().toString(), true, structure, JsonObject(clocks))
             baseline = j.planGroupStructure(baseline, event, JsonObject(clocks))
             queue(event)

@@ -6,11 +6,11 @@
 
 | 구분 | 저장소 / 실제 개발 브랜치 | 기능 기준 커밋 | 마지막 확인된 빌드 |
 |---|---|---|---|
-| ATPC (AToon-PC, Windows WPF .NET 8) | [shin-kor/AToon-PC](https://github.com/shin-kor/AToon-PC/tree/main) / main | 870bb4453fe9975209aa02ca2f13982de7759267 | [#55 성공](https://github.com/shin-kor/AToon-PC/actions/runs/49954642018) |
-| ATKO (Komora Android 내 Atoon 전용 기능) | [shin-kor/Komora](https://github.com/shin-kor/Komora/tree/komora-dev) / **komora-dev** | 88885fd47e544078e99a79c06ee6d65bfb187adf | [#195 성공](https://github.com/shin-kor/Komora/actions/runs/49954645550) |
+| ATPC (AToon-PC, Windows WPF .NET 8) | [shin-kor/AToon-PC](https://github.com/shin-kor/AToon-PC/tree/main) / main | d32653241cc253cfa2e168ac93654f393c3d6921 | [#60 성공](https://github.com/shin-kor/AToon-PC/actions/runs/49978423248) |
+| ATKO (Komora Android 내 Atoon 전용 기능) | [shin-kor/Komora](https://github.com/shin-kor/Komora/tree/komora-dev) / **komora-dev** | 3ce8cbb55ba82876d35deac361d9e9c9a25fc98b | [#199 성공](https://github.com/shin-kor/Komora/actions/runs/49978427051) |
 
 - Komora의 master는 개발 대상이 아니다. 기존 Komikku 백업 Google Drive 기능과 Atoon 전용 동기화를 혼동하지 않는다.
-- 배포: PC [EXE artifact](https://github.com/shin-kor/AToon-PC/actions/runs/49858724874/artifacts/17028296241), Android [arm64 APK artifact](https://github.com/shin-kor/Komora/actions/runs/49858718405/artifacts/17029701210). GitHub 로그인 필요, 보존 기간 만료 가능. 이 링크는 기능 기준 빌드이며 문서 커밋과 무관하다.
+- 배포: PC [EXE artifact](https://github.com/shin-kor/AToon-PC/actions/runs/49978423248/artifacts/17082390163), Android [arm64 APK artifact](https://github.com/shin-kor/Komora/actions/runs/49978427051/artifacts/17081597179). GitHub 로그인 필요, 보존 기간 만료 가능. 이 링크는 기능 기준 빌드이며 문서 커밋과 무관하다.
 - 양쪽 빌드 성공은 CI 기준. E-2 실제 재시작/갱신 검증 결과는 아직 사용자에게서 확인받지 못했다.
 
 ## 2. 목표 및 사용자 확정 요구사항
@@ -189,3 +189,10 @@ F의 세부 분할은 다음 구현을 위한 권장 순서이며 사용자 확�
 - PC smoke에 revision 충돌 승인/alias 기반 후속 적용, 동일 그룹 PC 우선, 커서·batch packing·부분 큐 재시도·version 캐시 검증을 추가. Android 순수 journal 테스트에 alias 폐기/packing 검증 추가. 로컬 SDK/.NET/Gradle wrapper 부재로 실제 컴파일/Spotless/장치 검증 불가; 양쪽 CI 요청 및 사용 가능한 때에 실기기 검증. 최신 양쪽 버전 사용 권장.
 - 잔여: 서로 다른 membership/group UUID를 포함하는 구조 충돌에 대한 양쪽 승인 기반 비파괴적 수렴, Drive 장기 history 10,000개 목록 안전 상한 및 단일 대형 구조 이벤트 분할/양쪽 ACK 기반 compaction, 데이터/네트워크 장애·재시작·대량 실기기 테스트. 이전 preview 파일/JSON 이력은 보존한다. 사용자 확정 독립 항목(이미지/ZIP/파일 경로·읽기 진도·횟수/다운로드 상태) 및 자동 동기화는 개발 대상 아님.
 
+## 18. F-4b/F-5 후속: 독립 구조 이벤트 분리 및 장기 이력 조회 개선 (2026-12-17)
+
+- 직전 ATPC #60 / ATKO #199 성공 확인. 두 앱의 실제 기기 테스트는 사용자 요청으로 계속 보류한다. 수동 동기화만 사용.
+- checkpoint에서 병합/분리/그룹 편집의 old/new 그룹에 속하는 원본 ID로 연결 요소를 계산하고, 서로 독립적인 요소별로 구조 이벤트를 생성한다. 그룹 descriptor와 membership 변경, 그룹 사이 회차 이동 및 연쇄 그룹 변경은 함께 전송한다. 각 요소를 기존 planGroupStructure 및 expected revision으로 검증하고 전체 checkpoint는 기존 DB 트랜잭션/커밋 단위로 보존한다. 새 v1 규격/DB 마이그레이션 없이 기존 이벤트와 호환된다. 독립된 이름/순서 충돌은 기존 단일 그룹 PC 우선 승인 범위로 분리될 수 있다. 단일 연결 요소 자체가 256 KiB를 넘으면 여전히 안전 중단하며 임의 분리하지 않는다. 상대 writer의 연속 sequence 적용과 충돌 중단 원칙은 유지한다.
+- 실제 운영 JSON 목록의 요청 pageSize를 100→1000으로 조정하고 최대 100페이지 및 50,000개 반환 항목 상한을 적용한다. 반복 page token 및 불완전 조회는 안전 중단한다. API가 짧은 페이지를 반환하는 경우 페이지 상한 때문에 50,000개 이전에도 중단할 수 있다. 기존 version cache 및 파일 검증, 원문 보존, ACK 정책 유지. 파일 자동 삭제/압축은 하지 않는다.
+- PC startup smoke 및 Android 순수 journal 테스트에 독립 그룹 병합/분리, 연결된 회차 이동, 빈 변경, 순차 구조 계획 결과 확인(Android)을 추가했다. 현 환경은 전체 체크아웃/SDK/.NET/Gradle wrapper가 없어 로컬 컴파일·Spotless·실기기 검증 불가; CI 결과와 실제 양방향 검증은 별도 확인한다.
+- **남은 구현**: 서로 다른 membership/group UUID 충돌의 명시 승인 기반 복구·양쪽 수렴, 단일 대형 연결 요소의 안전 처리, 양쪽 durable ACK 및 복구 가능한 checkpoint를 기반으로 한 장기 history compaction. 대규모/네트워크 장애·재시작/실제 서재 호환 검증은 별도 수행. 이미지/ZIP/읽기 진도 및 횟수/로컬 다운로드 상태와 자동 동기화는 제외한다.

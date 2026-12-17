@@ -200,19 +200,22 @@ internal class AtoonDriveProbe(private val token: String) {
         var page: String? = null
         var pages = 0
         var received = 0
+        var listed = 0
+        val pageTokens = mutableSetOf<String>()
         data class RemoteFile(val name: String, val id: String, val writer: String, val first: Long, val version: String?)
         val remote = mutableListOf<RemoteFile>()
         do {
             require(++pages <= 100) { "Sync listing limit exceeded" }
             val query = mutableMapOf(
                 "q" to "'$folder' in parents and trashed = false and name contains '$prefix'",
-                "pageSize" to "100",
+                "pageSize" to "1000",
                 "fields" to "nextPageToken,incompleteSearch,files(id,name,size,mimeType,ownedByMe,version)",
             )
             page?.let { query["pageToken"] = it }
             val result = api("/drive/v3/files", query)
             require(result["incompleteSearch"] != JsonPrimitive(true)) { "Incomplete sync listing" }
             for (entry in result.getValue("files").jsonArray) {
+                require(++listed <= 50_000) { "Sync listing limit exceeded; history maintenance required" }
                 val file = entry.jsonObject
                 val name = file.getValue("name").jsonPrimitive.content
                 if (!name.startsWith(prefix)) continue
@@ -228,6 +231,7 @@ internal class AtoonDriveProbe(private val token: String) {
                 remote.add(RemoteFile(name, id(file.getValue("id").jsonPrimitive.content), writer, first, file["version"]?.jsonPrimitive?.takeIf { it.isString && it.content.all(Char::isDigit) && it.content.isNotEmpty() }?.content))
             }
             page = result["nextPageToken"]?.jsonPrimitive?.content
+            page?.takeIf { it.isNotEmpty() }?.let { require(pageTokens.add(it)) { "Repeated sync listing page" } }
         } while (!page.isNullOrEmpty())
         for (file in remote.sortedWith(compareBy({ it.writer }, { it.first }))) {
             kotlinx.coroutines.currentCoroutineContext().ensureActive()

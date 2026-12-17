@@ -81,6 +81,57 @@ class AtoonSettingsJournalTest {
     }
 
     @Test
+    fun independentGroupsSplitButTransfersStayAtomic() {
+        val a = "00000000-0000-4000-8000-000000000002"
+        val b = "00000000-0000-4000-8000-000000000003"
+        val c = "00000000-0000-4000-8000-000000000004"
+        var base = j.parse("""{"schemaVersion":1,"source":"atko","pending":[],"membership":{},"group":{},"original":{},"standalone":{},"rating":{},"preference":{}}""")
+        for (id in 1..7) {
+            base = j.setSection(base, "original", "atoon:$id", j.parse("""{"title":"Original $id"}"""))
+            base = j.setStandalone(base, "atoon:$id", j.parse("""{"state":"standalone","groupId":null}"""))
+        }
+        fun group(snapshot: kotlinx.serialization.json.JsonObject, key: String, vararg ids: Int): kotlinx.serialization.json.JsonObject {
+            val members = ids.joinToString(",") { """{"originalId":"atoon:$it","alias":null}""" }
+            var result = j.setSection(snapshot, "group", key, j.parse("""{"title":"Group","representative":"atoon:${ids.first()}","members":[$members]}"""))
+            for (id in ids) {
+                result = j.setSection(result, "membership", "atoon:$id", j.parse("""{"state":"grouped","groupId":"$key"}"""))
+                result = j.setSection(result, "standalone", "atoon:$id", null)
+            }
+            return result
+        }
+        val grouped = group(group(group(base, a, 1, 2, 3), b, 4, 5), c, 6, 7)
+        val changes = j.groupChanges(base, grouped)
+        val independent = j.structureComponents(base, grouped, changes)
+        assertEquals(listOf(4, 3, 3), independent.map { it.size })
+        assertEquals(changes.toSet(), independent.flatten().toSet())
+        assertEquals(listOf(4, 3, 3), j.structureComponents(grouped, base, j.groupChanges(grouped, base)).map { it.size })
+        assertTrue(j.structureComponents(base, base, emptyList()).isEmpty())
+
+        var snapshot = base
+        var revisions = j.objectOf()
+        var seq = 1L
+        for (component in independent) {
+            val event = j.event(writer, seq++, "2026-12-17T00:00:00Z", true, component, revisions)
+            snapshot = j.planGroupStructure(snapshot, event, revisions)
+            revisions = j.updateRevisions(revisions, event)
+        }
+        assertEquals(grouped["group"], snapshot["group"])
+        assertEquals(grouped["membership"], snapshot["membership"])
+
+        val transferred = group(group(group(snapshot, a, 1, 2), b, 3, 4, 5), c, 7, 6)
+        val moved = j.structureComponents(snapshot, transferred, j.groupChanges(snapshot, transferred))
+        assertEquals(listOf(3, 1), moved.map { it.size })
+        assertEquals(setOf("group/$a", "group/$b", "membership/atoon:3"), moved.first().map(j::path).toSet())
+        for (component in moved) {
+            val event = j.event(writer, seq++, "2026-12-17T00:00:00Z", true, component, revisions)
+            snapshot = j.planGroupStructure(snapshot, event, revisions)
+            revisions = j.updateRevisions(revisions, event)
+        }
+        assertEquals(transferred["group"], snapshot["group"])
+        assertEquals(transferred["membership"], snapshot["membership"])
+    }
+
+    @Test
     fun equivalentRevisionsAreAcceptedOnlyUntilNextChange() {
         val path = "group/00000000-0000-4000-8000-000000000002"
         val own = j.text("$writer:1")

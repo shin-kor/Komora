@@ -111,6 +111,49 @@ internal object AtoonSyncJournal {
         }
     }
 
+    // Changes that share an original in either snapshot must be applied atomically.
+    // Stable input order keeps independent events deterministic.
+    fun structureComponents(before: JsonObject, after: JsonObject, changes: List<JsonObject>): List<List<JsonObject>> {
+        val oldGroups = section(before, "group")
+        val newGroups = section(after, "group")
+        val parents = IntArray(changes.size) { it }
+        val owners = mutableMapOf<String, Int>()
+        fun root(start: Int): Int {
+            var index = start
+            while (parents[index] != index) {
+                parents[index] = parents[parents[index]]
+                index = parents[index]
+            }
+            return index
+        }
+        fun connect(original: String, index: Int) {
+            val prior = owners[original]
+            if (prior == null) {
+                owners[original] = index
+            } else {
+                val a = root(index)
+                val b = root(prior)
+                if (a != b) parents[maxOf(a, b)] = minOf(a, b)
+            }
+        }
+        changes.forEachIndexed { index, change ->
+            val key = str(change, "key")
+            when (str(change, "entity")) {
+                "membership" -> connect(key, index)
+                "group" -> {
+                    for (groups in listOf(oldGroups, newGroups)) {
+                        val group = groups[key]?.jsonObject ?: continue
+                        for (member in group.getValue("members").jsonArray) {
+                            connect(str(member.jsonObject, "originalId"), index)
+                        }
+                    }
+                }
+                else -> error("Unsupported structure change")
+            }
+        }
+        return changes.indices.groupBy { root(it) }.values.map { component -> component.map { changes[it] } }
+    }
+
     fun planGroupStructure(before: JsonObject, event: JsonObject, revisions: JsonObject): JsonObject {
         var target = planStructure(before, event, revisions)
         for (entry in event.getValue("changes").jsonArray) {
