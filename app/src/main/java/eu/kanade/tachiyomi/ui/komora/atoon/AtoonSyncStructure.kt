@@ -88,9 +88,18 @@ internal object AtoonSyncStructure {
         require(commonImage(urls, groupUrls) == before) { "로컬 서재 구조가 변경되었습니다." }
 
         val oldGroups = changedGroups.associateWith { mangas.getMangaByUrlAndSourceId(groupUrl(db, it), exh.source.MERGED_SOURCE_ID) }
+        // KMK -->
+        val splitNames = if (initial) emptyMap() else originals.filterKeys { key ->
+            get(current, "membership", key)?.get("state") == j.text("grouped") &&
+                get(target, "membership", key)?.get("state") == j.text("standalone")
+        }.mapValues { (_, row) ->
+            // Use the locally cached original title, not another device's catalogue formatting.
+            j.text(db.comics(listOf(row.url)).single().title)
+        }
         val plan = j.objectOf("kind" to j.text("sync-structure"), "event" to event, "target" to target,
             "revisions" to revisions, "urls" to urls, "groupUrls" to groupUrls, "before" to before, "after" to after,
-            "initial" to JsonPrimitive(initial))
+            "initial" to JsonPrimitive(initial), "splitNames" to JsonObject(splitNames))
+        // KMK <--
         db.prepareMerge(plan.toString())
         database.await(inTransaction = true) {
             // Recheck ownership immediately inside the common-DB write transaction.
@@ -146,6 +155,9 @@ internal object AtoonSyncStructure {
             }
             originals.forEach { (key, row) ->
                 mangasQueries.setMergedWorkFavorite(afterMembers[key]?.jsonObject?.get("state") == j.text("standalone"), row.id)
+                // KMK -->
+                splitNames[key]?.let { mangasQueries.updateLogicalCollection(it.jsonPrimitive.content, row.thumbnailUrl, row.id) }
+                // KMK <--
             }
         }
         recover(db, plan)
@@ -180,6 +192,12 @@ internal object AtoonSyncStructure {
             db.finishInitialStructure(groups)
             return
         }
+        // KMK -->
+        for (key in plan["splitNames"]?.jsonObject?.keys.orEmpty()) {
+            val manga = checkNotNull(mangas.getMangaByUrlAndSourceId(urls.getValue(key).jsonPrimitive.content, AtoonSource.ID))
+            groups[manga.id] = emptyMap()
+        }
+        // KMK <--
         val event = plan.getValue("event").jsonObject
         db.finishSyncStructure(j.str(event, "eventId"), event.toString(), target.toString(),
             plan.getValue("revisions").toString(), groups, retired)

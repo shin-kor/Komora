@@ -62,6 +62,25 @@ class AtoonSettingsJournalTest {
     }
 
     @Test
+    fun groupRevisionsAndSplitAreAtomic() {
+        val id = "00000000-0000-4000-8000-000000000002"
+        val standalone = j.parse("""{"schemaVersion":1,"source":"atko","pending":[],"membership":{"atoon:1":{"state":"standalone","groupId":null},"atoon:2":{"state":"standalone","groupId":null}},"group":{},"original":{"atoon:1":{"title":"One"},"atoon:2":{"title":"Two"}},"standalone":{},"rating":{},"preference":{}}""")
+        val grouped = j.parse("""{"schemaVersion":1,"source":"atko","pending":[],"membership":{"atoon:1":{"state":"grouped","groupId":"$id"},"atoon:2":{"state":"grouped","groupId":"$id"}},"group":{"$id":{"title":"Group","representative":"atoon:2","members":[{"originalId":"atoon:2","alias":"Second"},{"originalId":"atoon:1","alias":null}]}},"original":{"atoon:1":{"title":"One"},"atoon:2":{"title":"Two"}},"standalone":{},"rating":{},"preference":{}}""")
+        val merge = j.event(writer, 1, "2026-12-17T00:00:00Z", true, j.groupChanges(standalone, grouped), j.objectOf())
+        val target = j.planGroupStructure(standalone, merge, j.objectOf())
+        assertEquals(grouped["membership"], target["membership"])
+        assertEquals(grouped["group"], target["group"])
+        assertTrue(j.groupChanges(target, grouped).isEmpty())
+        val revisions = j.updateRevisions(j.objectOf(), merge)
+        assertTrue(runCatching { j.planGroupStructure(target, merge, revisions) }.isFailure)
+        val split = j.event(writer, 2, "2026-12-17T00:00:01Z", true, j.groupChanges(target, standalone), revisions)
+        val restored = j.planGroupStructure(target, split, revisions)
+        assertEquals(standalone["membership"], restored["membership"])
+        assertEquals(standalone["group"], restored["group"])
+        assertEquals(standalone["original"], restored["original"])
+    }
+
+    @Test
     fun latestTimestampThenWriterAndNumericSequence() {
         val change = AtoonSettingsJournal.diff(before, after).first()
         val revisions = j.objectOf()

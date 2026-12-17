@@ -62,7 +62,7 @@ internal object AtoonSyncJournal {
     }
 
     // KMK -->
-    // Only standalone additions/removals are activated by the manual transport.
+    // Register new originals before publishing group structure.
     fun memberState(snapshot: JsonObject, key: String): String? =
         section(snapshot, "membership")[key]?.jsonObject?.get("state")?.jsonPrimitive?.content
 
@@ -72,12 +72,50 @@ internal object AtoonSyncJournal {
             val old = memberState(before, key)
             val fresh = memberState(after, key)
             when {
-                old == null && fresh == "standalone" && key in section(after, "original") ->
-                    change("membership", key, "put", section(after, "membership").getValue(key).jsonObject)
+                old == null && fresh in listOf("standalone", "grouped") && key in section(after, "original") ->
+                    change("membership", key, "put", objectOf("state" to text("standalone"), "groupId" to JsonNull))
                 old == "standalone" && fresh == null -> change("membership", key, "put", removed())
                 else -> null
             }
         }
+    }
+
+    fun groupChanges(before: JsonObject, after: JsonObject): List<JsonObject> {
+        if (after["pending"]?.jsonArray?.isEmpty() != true) return emptyList()
+        ready(before)
+        ready(after)
+        return buildList {
+            for (entity in listOf("group", "membership")) {
+                val old = section(before, entity)
+                val fresh = section(after, entity)
+                for (key in (old.keys + fresh.keys).sorted()) {
+                    val a = old[key]
+                    val b = fresh[key]
+                    if (a == b) continue
+                    if (entity == "group") {
+                        add(change(entity, key, if (b == null) "delete" else "put", b?.jsonObject))
+                    } else if (memberState(before, key) == "grouped" || memberState(after, key) == "grouped") {
+                        add(change(entity, key, "put", b?.jsonObject ?: removed()))
+                    }
+                }
+            }
+        }
+    }
+
+    fun planGroupStructure(before: JsonObject, event: JsonObject, revisions: JsonObject): JsonObject {
+        var target = planStructure(before, event, revisions)
+        for (entry in event.getValue("changes").jsonArray) {
+            val change = entry.jsonObject
+            if (str(change, "entity") != "membership") continue
+            val key = str(change, "key")
+            require(memberState(before, key) != null && key in section(before, "original")) { "공유 원본 등록이 필요합니다: $key" }
+            target = setSection(target, "standalone", key, if (memberState(target, key) == "standalone") {
+                objectOf("titleOverride" to JsonNull, "chapterAlias" to JsonNull)
+            } else {
+                null
+            })
+        }
+        return target
     }
 
     fun setSection(snapshot: JsonObject, entity: String, key: String, value: JsonElement?): JsonObject {
@@ -100,13 +138,15 @@ internal object AtoonSyncJournal {
     fun metadataChanges(before: JsonObject, after: JsonObject): List<JsonObject> = buildList {
         if (after["pending"]?.jsonArray?.isEmpty() != true) return@buildList
         for (key in section(before, "membership").keys.sorted()) {
-            if (memberState(before, key) != "standalone" || memberState(after, key) != "standalone") continue
-            for (entity in listOf("original", "standalone")) {
+            val member = memberState(before, key)
+            if (member == null || member != memberState(after, key)) continue
+            for (entity in if (member == "grouped") listOf("original") else listOf("original", "standalone")) {
                 val a = section(before, entity)[key]?.jsonObject ?: continue
                 val b = section(after, entity)[key]?.jsonObject ?: continue
                 for (field in if (entity == "original") originalFields else customFields) {
                     val fresh = b[field] ?: continue
                     if (entity == "original" && (fresh == JsonNull || ((field == "authors" || field == "tags") && fresh.jsonArray.isEmpty()))) continue
+                    if (entity == "original" && field == "pageCount" && fresh.jsonPrimitive.content.toIntOrNull()?.let { it !in 1..5000 } != false) continue
                     if (fresh != a[field]) add(change(entity, key, "patch", objectOf(field to fresh)))
                 }
             }

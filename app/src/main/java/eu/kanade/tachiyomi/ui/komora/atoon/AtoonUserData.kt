@@ -299,7 +299,7 @@ internal object AtoonUserData {
         }
         for (change in j.standaloneChanges(baseline, captured)) {
             val key = j.str(change, "key")
-            if (j.memberState(captured, key) == "standalone") {
+            if (j.str(change.getValue("value").jsonObject, "state") == "standalone") {
                 val info = j.section(captured, "original").getValue(key)
                 val data = j.objectOf("entity" to j.text("original"), "key" to j.text(key),
                     "op" to j.text("put"), "value" to info)
@@ -310,6 +310,13 @@ internal object AtoonUserData {
             queue(event)
             clocks[j.path(change)] = event.getValue("eventId")
             baseline = j.setStandalone(baseline, key, change.getValue("value").jsonObject)
+        }
+        val structure = j.groupChanges(baseline, captured)
+        if (structure.isNotEmpty()) {
+            val event = j.event(state.writer, state.next + events.size, java.time.Instant.now().toString(), true, structure, JsonObject(clocks))
+            baseline = j.planGroupStructure(baseline, event, JsonObject(clocks))
+            queue(event)
+            structure.forEach { clocks[j.path(it)] = event.getValue("eventId") }
         }
         for (change in j.metadataChanges(baseline, captured)) {
             val path = j.metadataPath(change)
@@ -364,12 +371,21 @@ internal object AtoonUserData {
         // KMK -->
         val captured = j.parse(AtoonSyncSnapshot.capture(context, db).toString())
         val current = AtoonSettingsJournal.scope(baseline, captured)
-        check(j.standaloneChanges(baseline, captured).isEmpty() && j.metadataChanges(baseline, captured).isEmpty() && AtoonSettingsJournal.diff(baseline, current).isEmpty()) {
+        check(j.standaloneChanges(baseline, captured).isEmpty() && j.groupChanges(baseline, captured).isEmpty() && j.metadataChanges(baseline, captured).isEmpty() && AtoonSettingsJournal.diff(baseline, current).isEmpty()) {
             "동기화 도중 정보가 변경되었습니다. 다시 실행하세요."
         }
         val clocks = j.parse(state.revisions).toMutableMap()
         val changes = event.getValue("changes").jsonArray.map { it.jsonObject }
         if (j.str(event, "kind") == "structure" || changes.any { j.str(it, "entity") in listOf("original", "standalone") }) {
+            if (j.str(event, "kind") == "structure" && changes.any { j.str(it, "entity") == "group" }) {
+                require(captured["pending"]?.jsonArray?.isEmpty() == true &&
+                    captured["membership"] == baseline["membership"] && captured["group"] == baseline["group"]) {
+                    "로컬 서재 구조 충돌"
+                }
+                val target = j.planGroupStructure(baseline, event, JsonObject(clocks))
+                AtoonSyncStructure.apply(db, baseline, target, event, j.updateRevisions(JsonObject(clocks), event))
+                return true
+            }
             val change = changes.single()
             val key = j.str(change, "key")
             val entity = j.str(change, "entity")
@@ -382,8 +398,10 @@ internal object AtoonUserData {
                 return true
             }
             if (entity in listOf("original", "standalone") && j.str(event, "kind") == "data" && j.str(change, "op") == "patch") {
+                val member = j.memberState(baseline, key)
                 require(captured["pending"]?.jsonArray?.isEmpty() == true &&
-                    j.memberState(baseline, key) == "standalone" && j.memberState(captured, key) == "standalone") { "단편 메타데이터 대상 충돌" }
+                    member != null && member == j.memberState(captured, key) &&
+                    (entity == "original" || member == "standalone")) { "원본 메타데이터 대상 충돌" }
                 val path = j.metadataPath(change)
                 if (!AtoonSettingsJournal.newer(event, clocks[path])) {
                     db.finishManualEvent(state, id, event.toString(), baseline.toString(), JsonObject(clocks).toString()) {}

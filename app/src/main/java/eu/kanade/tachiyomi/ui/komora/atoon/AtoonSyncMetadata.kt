@@ -41,10 +41,11 @@ internal object AtoonSyncMetadata {
         }
         val manga = Injekt.get<MangaRepository>().getMangaBySourceId(AtoonSource.ID)
             .single { AtoonSyncSnapshot.originalId(it.url) == key }
-        require(manga.favorite && AtoonLibraryRepository.chapters(manga).single().url == manga.url)
+        val grouped = j.memberState(current, key) == "grouped"
+        require(manga.favorite != grouped && AtoonLibraryRepository.chapters(manga).single().url == manga.url)
         val original = j.section(updated, "original").getValue(key).jsonObject
-        val custom = j.section(updated, "standalone").getValue(key).jsonObject
-        val titleOverride = custom.optional("titleOverride")
+        val custom = j.section(updated, "standalone")[key]?.jsonObject ?: j.objectOf()
+        val titleOverride = if (grouped) manga.title.takeIf { it != db.comics(listOf(manga.url)).single().title } else custom.optional("titleOverride")
         val alias = custom.optional("chapterAlias")?.trim()
         require(titleOverride?.isNotBlank() != false && alias?.isNotBlank() != false)
         val targetTitle = titleOverride ?: comic.title
@@ -53,14 +54,16 @@ internal object AtoonSyncMetadata {
         val baseline = j.parse(state.snapshot)
         val canonicalCustom = j.objectOf("titleOverride" to (titleOverride?.takeIf { it != comic.title }?.let(j::text) ?: JsonNull),
             "chapterAlias" to (alias?.let(j::text) ?: JsonNull))
-        val target = j.setSection(j.setSection(baseline, "original", key, original), "standalone", key, canonicalCustom)
+        val originalTarget = j.setSection(baseline, "original", key, original)
+        val target = if (grouped) originalTarget else j.setSection(originalTarget, "standalone", key, canonicalCustom)
         val plan = j.objectOf(
             "kind" to j.text("sync-metadata"), "event" to event, "target" to target, "clocks" to clocks,
             "url" to j.text(manga.url), "oldTitle" to j.text(manga.title), "newTitle" to j.text(targetTitle),
             "oldCover" to (manga.thumbnailUrl?.let(j::text) ?: JsonNull), "newCover" to (targetCover?.let(j::text) ?: JsonNull),
             "original" to original, "alias" to (alias?.let(j::text) ?: JsonNull),
+            "grouped" to kotlinx.serialization.json.JsonPrimitive(grouped),
         )
-        check(j.memberState(current, key) == "standalone")
+        check(j.memberState(current, key) in listOf("standalone", "grouped"))
         db.prepareMerge(plan.toString())
         recover(db, plan)
     }
@@ -85,7 +88,8 @@ internal object AtoonSyncMetadata {
         val repo = Injekt.get<MangaRepository>()
         val url = j.str(plan, "url")
         val manga = checkNotNull(repo.getMangaByUrlAndSourceId(url, AtoonSource.ID))
-        require(manga.favorite && AtoonLibraryRepository.chapters(manga).single().url == url)
+        val grouped = plan["grouped"] == kotlinx.serialization.json.JsonPrimitive(true)
+        require(manga.favorite != grouped && AtoonLibraryRepository.chapters(manga).single().url == url)
         val oldTitle = j.str(plan, "oldTitle")
         val newTitle = j.str(plan, "newTitle")
         val oldCover = plan.optional("oldCover")
@@ -95,7 +99,7 @@ internal object AtoonSyncMetadata {
         if (manga.title != newTitle || manga.thumbnailUrl != newCover) {
             Injekt.get<DatabaseHandler>().await(inTransaction = true) {
                 val actual = mangasQueries.getMangaById(manga.id).executeAsOne()
-                check(actual.favorite && actual.title == oldTitle && actual.thumbnail_url == oldCover)
+                check(actual.favorite != grouped && actual.title == oldTitle && actual.thumbnail_url == oldCover)
                 mangasQueries.updateLogicalCollection(newTitle, newCover, manga.id)
             }
         }
@@ -125,7 +129,7 @@ internal object AtoonSyncMetadata {
         }
         db.finishManualEvent(state, id, event.toString(), plan.getValue("target").toString(), plan.getValue("clocks").toString()) {
             db.putComics(listOf(comic))
-            db.setAlias(manga.id, url, plan.optional("alias").orEmpty())
+            if (!grouped) db.setAlias(manga.id, url, plan.optional("alias").orEmpty())
             db.clearMerge()
         }
     }
