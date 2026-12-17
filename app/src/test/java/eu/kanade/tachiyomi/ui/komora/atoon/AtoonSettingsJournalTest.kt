@@ -24,6 +24,25 @@ class AtoonSettingsJournalTest {
     }
 
     @Test
+    fun standaloneRegistrationAndRemovalKeepRevision() {
+        val info = j.parse("""{"title":"Sample","sourceUrl":"https://example.com/reader/2.html"}""")
+        val registered = j.setSection(after, "original", "atoon:2", info)
+        val change = j.standaloneChanges(before, registered).single()
+        val add = j.event(writer, 1, "2026-12-17T00:00:00Z", true, listOf(change), j.objectOf())
+        val catalog = j.setSection(before, "original", "atoon:2", info)
+        val added = j.planStructure(catalog, add, j.objectOf())
+        val revisions = j.updateRevisions(j.objectOf(), add)
+        assertEquals("standalone", j.memberState(added, "atoon:2"))
+        val remove = j.standaloneChanges(added, before).single()
+        val deletion = j.event(writer, 2, "2026-12-17T00:00:01Z", true, listOf(remove), revisions)
+        val removed = j.planStructure(added, deletion, revisions)
+        assertEquals(null, j.memberState(removed, "atoon:2"))
+        assertEquals(info, j.section(removed, "original")["atoon:2"])
+        assertEquals(deletion["eventId"], j.updateRevisions(revisions, deletion)["membership/atoon:2"])
+        assertTrue(j.standaloneChanges(removed, before).isEmpty())
+    }
+
+    @Test
     fun latestTimestampThenWriterAndNumericSequence() {
         val change = AtoonSettingsJournal.diff(before, after).first()
         val revisions = j.objectOf()

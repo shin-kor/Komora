@@ -269,9 +269,9 @@
     <string name="komora_sync_initial_changed">서재 정보가 변경되었습니다. 다시 비교하세요.</string>
     <string name="komora_sync_initial_done">최초 통합 완료: 원본 %1$d개 등록. 이미지와 ZIP은 전송하지 않았습니다.</string>
     <string name="komora_sync_initial_cancel">취소</string>
-    <string name="komora_sync_manual_start">지금 동기화 (별점·선호)</string>
+    <string name="komora_sync_manual_start">지금 동기화</string>
     <string name="komora_sync_manual_ready">동기화 기준점 설정 완료. 상대 기기에서도 설정한 후 정보를 변경하세요.</string>
-    <string name="komora_sync_manual_done">별점·선호 동기화 완료: 전송 %1$d / 새 수신 %2$d. 작품 추가·삭제·구조 변경은 아직 지원하지 않습니다.</string>
-    <string name="komora_sync_manual_explanation">최초 통합 완료 및 양쪽 별점·선호 값 일치 후 첫 실행에서 기준점을 설정합니다. 이후 별점·선호 변경 이력만 전송합니다.</string>
+    <string name="komora_sync_manual_done">동기화 완료: 전송 %1$d / 새 수신 %2$d. 기존 작품 메타데이터 및 병합 구조 변경은 아직 지원하지 않습니다.</string>
+    <string name="komora_sync_manual_explanation">최초 통합 완료 및 양쪽 별점·선호 값 일치 후 첫 실행에서 기준점을 설정합니다. 이후 단편 작품 등록·삭제 및 별점·선호 변경을 양방향 적용합니다. 다운로드 파일은 삭제하지 않습니다.</string>
 </resources>
 

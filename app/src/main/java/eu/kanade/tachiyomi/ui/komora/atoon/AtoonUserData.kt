@@ -288,22 +288,60 @@ internal object AtoonUserData {
         val j = AtoonSyncJournal
         val state = checkNotNull(db.syncState())
         check(state.writer == binding.writer)
-        val baseline = j.parse(state.snapshot)
-        val current = AtoonSettingsJournal.scope(baseline, j.parse(AtoonSyncSnapshot.capture(context, db).toString()))
+        // KMK -->
+        var baseline = j.parse(state.snapshot)
+        val captured = j.parse(AtoonSyncSnapshot.capture(context, db).toString())
         val clocks = j.parse(state.revisions).toMutableMap()
-        val events = AtoonSettingsJournal.diff(baseline, current).mapIndexed { index, change ->
+        val events = mutableListOf<String>()
+        fun queue(event: JsonObject) {
+            AtoonSyncWire.create(binding.namespace, "atko", state.writer, listOf(event))
+            events.add(event.toString())
+        }
+        for (change in j.standaloneChanges(baseline, captured)) {
+            val key = j.str(change, "key")
+            if (j.memberState(captured, key) == "standalone") {
+                val info = j.section(captured, "original").getValue(key)
+                val data = j.objectOf("entity" to j.text("original"), "key" to j.text(key),
+                    "op" to j.text("put"), "value" to info)
+                queue(j.event(state.writer, state.next + events.size, java.time.Instant.now().toString(), false, listOf(data), JsonObject(emptyMap())))
+                baseline = j.setSection(baseline, "original", key, info)
+            }
+            val event = j.event(state.writer, state.next + events.size, java.time.Instant.now().toString(), true, listOf(change), JsonObject(clocks))
+            queue(event)
+            clocks[j.path(change)] = event.getValue("eventId")
+            baseline = j.setStandalone(baseline, key, change.getValue("value").jsonObject)
+        }
+        val current = AtoonSettingsJournal.scope(baseline, captured)
+        for (change in AtoonSettingsJournal.diff(baseline, current)) {
             val path = j.path(change)
             val at = db.manualEditTime(path) ?: java.time.Instant.ofEpochMilli(System.currentTimeMillis()).toString()
-            val event = j.event(state.writer, state.next + index, AtoonSettingsJournal.causalTime(at, clocks[path]), false, listOf(change), JsonObject(emptyMap()))
-            AtoonSyncWire.create(binding.namespace, "atko", state.writer, listOf(event))
+            val event = j.event(state.writer, state.next + events.size, AtoonSettingsJournal.causalTime(at, clocks[path]), false, listOf(change), JsonObject(emptyMap()))
+            queue(event)
             clocks[path] = AtoonSettingsJournal.clock(event)
-            event.toString()
         }
         db.commitSyncCheckpoint(state, AtoonSettingsJournal.replaceSettings(baseline, current).toString(), JsonObject(clocks).toString(), events)
+        // KMK <--
         return db.pendingSyncEvents().map {
             AtoonSyncWire.create(binding.namespace, "atko", state.writer, listOf(j.parse(it)))
         }
     }
+
+    // KMK -->
+    private fun manualComic(context: Context, id: String, info: JsonObject): AtoonComic {
+        fun str(key: String) = info[key]?.jsonPrimitive?.contentOrNull
+        fun strings(key: String) = info[key]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty()
+        val origin = AtoonSettings.baseUrl(context).toHttpUrl()
+        val url = requireNotNull(str("sourceUrl")?.toHttpUrlOrNull())
+        val number = id.substringAfter(':')
+        require(url.isHttps && url.host == origin.host && url.port == origin.port &&
+            Regex("(?<![0-9])" + number + "(?:[.]html)?$").containsMatchIn(url.encodedPath)) {
+            "원본 ID 또는 현재 Atoon 도메인 불일치: $id"
+        }
+        return AtoonComic("${origin.scheme}://${origin.host}:${origin.port}/$number", url.toString(),
+            requireNotNull(str("title")), str("thumbnailUrl"), strings("authors"), strings("tags"),
+            str("language").orEmpty(), str("category").orEmpty(), "", info["pageCount"]?.jsonPrimitive?.intOrNull)
+    }
+    // KMK <--
 
     private suspend fun applyManualEvent(context: Context, db: AtoonDatabase, event: JsonObject, binding: AtoonDatabase.ManualBinding): Boolean {
         val j = AtoonSyncJournal
@@ -312,12 +350,46 @@ internal object AtoonUserData {
             require(j.parse(it) == event) { "이벤트 ID 충돌" }
             return false
         }
-        require(id.substringBefore(':') == binding.peerWriter && j.str(event, "kind") == "data")
+        require(id.substringBefore(':') == binding.peerWriter)
         val state = checkNotNull(db.syncState())
         val baseline = j.parse(state.snapshot)
-        val current = AtoonSettingsJournal.scope(baseline, j.parse(AtoonSyncSnapshot.capture(context, db).toString()))
-        check(AtoonSettingsJournal.diff(baseline, current).isEmpty()) { "동기화 도중 정보가 변경되었습니다. 다시 실행하세요." }
+        // KMK -->
+        val captured = j.parse(AtoonSyncSnapshot.capture(context, db).toString())
+        val current = AtoonSettingsJournal.scope(baseline, captured)
+        check(j.standaloneChanges(baseline, captured).isEmpty() && AtoonSettingsJournal.diff(baseline, current).isEmpty()) {
+            "동기화 도중 정보가 변경되었습니다. 다시 실행하세요."
+        }
         val clocks = j.parse(state.revisions).toMutableMap()
+        val changes = event.getValue("changes").jsonArray.map { it.jsonObject }
+        if (j.str(event, "kind") == "structure" || changes.any { j.str(it, "entity") == "original" }) {
+            val change = changes.single()
+            val key = j.str(change, "key")
+            val entity = j.str(change, "entity")
+            if (entity == "original" && j.str(event, "kind") == "data" && j.str(change, "op") == "put") {
+                require(j.memberState(baseline, key) == null && j.memberState(captured, key) == null) { "기존 작품 등록 충돌" }
+                val info = change.getValue("value").jsonObject
+                manualComic(context, key, info) // Validate identity before staging.
+                val target = j.setSection(baseline, "original", key, info)
+                db.finishManualEvent(state, id, event.toString(), target.toString(), JsonObject(clocks).toString()) {}
+                return true
+            }
+            require(entity == "membership" && j.str(event, "kind") == "structure")
+            val value = change.getValue("value").jsonObject
+            val desired = j.str(value, "state")
+            val old = j.memberState(baseline, key)
+            require(captured["pending"]?.jsonArray?.isEmpty() == true && j.memberState(captured, key) == old) { "로컬 서재 구조 충돌" }
+            val planned = j.planStructure(baseline, event, JsonObject(clocks))
+            val target = j.setStandalone(planned, key, value)
+            if (desired == "standalone" && old == null) {
+                val comic = manualComic(context, key, j.section(baseline, "original").getValue(key).jsonObject)
+                val manga = prepareInitialOriginal(context, comic)
+                check(!manga.favorite)
+                comic.pageCount?.let { AtoonRepository.get(context).rememberPageCount(manga.url, it) }
+            } else require(desired == "removed" && old == "standalone") { "병합 또는 동시 서재 변경 충돌" }
+            AtoonSyncStructure.apply(db, baseline, target, event, j.updateRevisions(JsonObject(clocks), event))
+            return true
+        }
+        // KMK <--
         val settings = AtoonSettingsJournal.entities.associateWith { j.section(current, it).toMutableMap() }
         val actions = mutableListOf<() -> Unit>()
         val repo = Injekt.get<MangaRepository>()

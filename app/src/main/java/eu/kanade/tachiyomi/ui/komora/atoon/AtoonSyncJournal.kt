@@ -61,6 +61,38 @@ internal object AtoonSyncJournal {
         return Changes(data, structure)
     }
 
+    // KMK -->
+    // Only standalone additions/removals are activated by the manual transport.
+    fun memberState(snapshot: JsonObject, key: String): String? =
+        section(snapshot, "membership")[key]?.jsonObject?.get("state")?.jsonPrimitive?.content
+
+    fun standaloneChanges(before: JsonObject, after: JsonObject): List<JsonObject> {
+        if (after["pending"]?.jsonArray?.isEmpty() != true) return emptyList()
+        return (section(before, "membership").keys + section(after, "membership").keys).sorted().mapNotNull { key ->
+            val old = memberState(before, key)
+            val fresh = memberState(after, key)
+            when {
+                old == null && fresh == "standalone" && key in section(after, "original") ->
+                    change("membership", key, "put", section(after, "membership").getValue(key).jsonObject)
+                old == "standalone" && fresh == null -> change("membership", key, "put", removed())
+                else -> null
+            }
+        }
+    }
+
+    fun setSection(snapshot: JsonObject, entity: String, key: String, value: JsonElement?): JsonObject {
+        val section = section(snapshot, entity).toMutableMap()
+        if (value == null) section.remove(key) else section[key] = value
+        return JsonObject(snapshot + (entity to JsonObject(section)))
+    }
+
+    fun setStandalone(snapshot: JsonObject, key: String, value: JsonObject): JsonObject {
+        val isRemoved = value == removed()
+        val next = setSection(snapshot, "membership", key, if (isRemoved) null else value)
+        return setSection(next, "standalone", key, if (isRemoved) null else objectOf("titleOverride" to JsonNull, "chapterAlias" to JsonNull))
+    }
+    // KMK <--
+
     fun validateStructure(snapshot: JsonObject) {
         val groups = section(snapshot, "group"); val memberships = section(snapshot, "membership")
         val owners = mutableMapOf<String, String>()
@@ -130,3 +162,4 @@ internal object AtoonSyncJournal {
             "changes" to JsonArray(changes))
     }
 }
+

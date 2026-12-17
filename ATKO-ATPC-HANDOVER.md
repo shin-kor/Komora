@@ -148,3 +148,11 @@ F의 세부 분할은 다음 구현을 위한 권장 순서이며 사용자 확�
 - PC LibrarySync.cs/SyncSettingsJournal.cs 및 Android AtoonSettingsJournal.kt/AtoonUserData.kt/AtoonDatabase.kt(11→12 migration). 기존 transport의 256 batch history, 256 KiB batch limit 및 수동 이벤트 단위 batch 사용은 이번 시험 단계 제한. 장기 운영 전 batching/compaction 필요. 기존 Android sync_state/outbox/inbox를 사용하며 settings clock은 revisions의 rating/preference 경로에 저장; 추후 구조 bridge는 구조 revision 경로와 분리해야 한다. PC도 baseline/outbox를 후속 대상과 연결할 것.
 - PC smoke에 baseline/변경 발생·ACK·중복 수신·반향 방지 검사, Android 순수 journal 테스트에 settings diff, 이름 표기 정규화, 최신 시각/숫자 seq 동률·기준점 비지원 영역 보존 검사 추가. 실제 CI 및 두 기기의 오프라인/재시작/동시 수정/회차 그룹 등록 검증 필요.
 - **남은 순서:** F-3b 원본 메타데이터/단편 이름/멤버십 신규 등록·삭제 및 tombstone을 위 기준점/저널에 통합, Android 양쪽 DB 원자성/복구, F-4 구조 변경 충돌 및 명시 처리, F-5 자동/오류/상태 UI. 이미지·ZIP·읽기 횟수·읽기 진도·다운로드 유무는 계속 기기별 운영.
+
+## 13. F-3b-1 단편 신규 등록·삭제 수동 증분 동기화 (2026-12-17)
+
+- 기존 F-3a 기준점/연결 및 별점·선호 흐름 유지. 기존 "지금 동기화" 버튼에서 신규 단편 멤버십을 함께 처리한다. **양쪽 모두 이번 버전으로 업데이트한 후 사용** (기존 클라이언트는 새 이벤트 종류 수신 시 중단).
+- 신규 단편은 v1 original put(제목, 원본 URL/ID, 작가, 태그 및 있는 경우 표지 URL/페이지 수) → membership put(standalone) 순으로 별도 outbox 이벤트에 기록한다. 원본 메타데이터만 먼저 수신해도 서재 등록하지 않는다. 기존 로컬 원본은 보존하고 중복 등록/다른 그룹 충돌은 중단한다. 신규 단편의 별점은 멤버십 반영 후 대상에 포함된다.
+- 단편 서재 삭제는 membership put(removed)으로 전송. PC는 MAIN의 명시적 작품 삭제만 전송하고 경로 누락/불완전 원본 및 병합 변경을 삭제로 취급하지 않는다. ZIP은 보존하며 명시 삭제 marker 및 마지막 구조 revision으로 MAIN 재스캔 시 삭제된 원본 ID의 복제/이름 변경 ZIP도 자동 재등록하지 않는다. ATKO는 단편 favorite 해제만 수행하고 원본/회차/다운로드 삭제 없음. 구조 이벤트는 예상 revision 비교 및 inbox 멱등 처리, Android는 기존 common DB merge 복구 저널을 이용한다. 구조 충돌 시 자동 덮어쓰기 않고 스트림에서 중단한다.
+- 기존 작품의 원본 메타데이터 수정, 단편 사용자 지정 제목·회차 별칭, 병합 및 그룹 구조 변화는 이번 단계에서 전송하지 않는다. PC/ATKO 공통 원본 metadata patch 및 단편 custom, F-4 병합·분리·순서·대표/별칭 및 충돌 해결, F-5 자동 실행/UI/장기 batching은 남는다. 기존 평가 이력 및 실제 이미지/ZIP/읽기 횟수·진도/파일 위치는 기기별 보존한다.
+- PC smoke 신규 로컬/원격 등록, 메타데이터 단독 수신, 삭제 및 반향 방지; Android 순수 journal 등록·삭제 revision 테스트 추가. 현 작업 환경은 전체 체크아웃/SDK 및 dotnet·Gradle이 없어 로컬 빌드/Spotless 수행 불가; CI와 실기기 시험 필요. 이전 F-3a CI ATPC #54 / ATKO #194 성공 확인. 실제 기기의 양방향 단편 등록, 삭제 후 ZIP 재스캔, 동시 등록/삭제 및 재실행 시험은 아직 미확인.
