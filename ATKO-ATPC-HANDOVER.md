@@ -205,3 +205,7 @@ F의 세부 분할은 다음 구현을 위한 권장 순서이며 사용자 확�
 - 일반 JSON batch 제한 256 KiB 유지. 동일 이벤트의 중간 분할 없이 단일 structure 이벤트만 최대 512 KiB로 허용하며 그 이상 안전 중단. 수신·업로드 재검증 응답 상한도 맞추고 1000개 Drive 목록 페이지 응답 전용 상한을 2 MiB로 보완했다. **양쪽 최신 버전으로 업데이트 후 동기화**; 이전 클라이언트는 대형 이벤트를 거부한다. 전송 규격 필드/DB 마이그레이션 없음. 무제한 크기와 SQLite 대량 실측은 미지원.
 - PC smoke에 실제 교차 UUID 승인·중복 적용·퇴역 별점, 양쪽 순수 eligibility 및 대형 이벤트 허용/상한 거부 테스트 추가. 현 로컬 환경은 SDK 및 전체 체크아웃이 없어 컴파일·Spotless·실기기 검증 불가. CI 및 기기 시험은 별도로 확인한다.
 - 남은 범위: 서로 다른 원본 소속/병합 구조의 범용 수동 복구 및 수렴 프로토콜, 양쪽 durable ACK 및 복구 가능한 checkpoint 기반 이력 정리, 512 KiB 초과 연결 요소와 대량 데이터·오프라인·중단 재개 실측. 기존 이력/파일은 자동 삭제하지 않는다.
+
+### 19-1. ATKO #201 회귀 테스트 보완
+- PC #62 CI 성공 확인. ATKO #201 APK 컴파일 및 Spotless 성공, JVM 28개 중 1개 실패 (sameSetConcurrentMergeCanUsePcUuidButOverlapCannot).
+- 신규 테스트의 base snapshot에 membership은 있었으나 original 섹션이 비어 있어 planGroupStructure의 기존 공유 원본 등록 검증에서 거부되는 문제. fixture에 세 원본 및 단편 기본값을 추가하고, 원본 누락 시 의도대로 거부되는 검사도 추가했다. 운영 동기화 로직이나 검증 조건은 변경하지 않는다. ATKO만 재빌드 요청.

@@ -136,7 +136,7 @@ class AtoonSettingsJournalTest {
         val pc = "00000000-0000-4000-8000-000000000002"
         val ownGroup = "00000000-0000-4000-8000-000000000003"
         val pcGroup = "00000000-0000-4000-8000-000000000004"
-        val base = j.parse("""{"schemaVersion":1,"source":"atko","pending":[],"membership":{"atoon:1":{"state":"standalone","groupId":null},"atoon:2":{"state":"standalone","groupId":null},"atoon:3":{"state":"standalone","groupId":null}},"group":{},"original":{},"standalone":{},"rating":{},"preference":{}}""")
+        val base = j.parse("""{"schemaVersion":1,"source":"atko","pending":[],"membership":{"atoon:1":{"state":"standalone","groupId":null},"atoon:2":{"state":"standalone","groupId":null},"atoon:3":{"state":"standalone","groupId":null}},"group":{},"original":{"atoon:1":{"title":"One","sourceUrl":"https://example.com/1.html"},"atoon:2":{"title":"Two","sourceUrl":"https://example.com/2.html"},"atoon:3":{"title":"Three","sourceUrl":"https://example.com/3.html"}},"standalone":{"atoon:1":{"titleOverride":null,"chapterAlias":null},"atoon:2":{"titleOverride":null,"chapterAlias":null},"atoon:3":{"titleOverride":null,"chapterAlias":null}},"rating":{},"preference":{}}""")
         fun event(author: String, key: String, title: String, vararg ids: Int): kotlinx.serialization.json.JsonObject {
             val members = ids.joinToString(",") { """{"originalId":"atoon:$it","alias":null}""" }
             val group = j.parse("""{"entity":"group","key":"$key","op":"put","value":{"title":"$title","representative":"atoon:${ids.first()}","members":[$members]}}""")
@@ -145,6 +145,8 @@ class AtoonSettingsJournalTest {
         }
         val local = event(writer, ownGroup, "Mobile", 1, 2)
         val incoming = event(pc, pcGroup, "PC", 2, 1)
+        val missingOriginal = j.setSection(base, "original", "atoon:1", null)
+        assertTrue(runCatching { j.planGroupStructure(missingOriginal, local, j.objectOf()) }.isFailure)
         val current = j.planGroupStructure(base, local, j.objectOf())
         val clocks = j.updateRevisions(j.objectOf(), local)
         assertEquals(ownGroup, j.concurrentMergeGroup(current, incoming, local, clocks))
