@@ -14,6 +14,16 @@ class AtoonSettingsJournalTest {
     private val after = j.parse("""{"schemaVersion":1,"source":"atko","pending":[],"membership":{"atoon:2":{"state":"standalone","groupId":null}},"group":{},"original":{},"standalone":{},"rating":{},"preference":{"tag:male:x":{"displayName":"male:x","color":"#123456"},"artist:y":{"displayName":"Y","color":"#AAAAAA"}}}""")
 
     @Test
+    fun appliedReceiptIsBoundToBothWriters() {
+        val peer = "00000000-0000-4000-8000-000000000002"
+        val namespace = "00000000-0000-4000-8000-000000000003"
+        val receipt = AtoonDriveProbe.receipt(namespace, "atko", writer, peer, 7)
+        assertEquals(7L, AtoonDriveProbe.readReceipt(receipt, namespace, "atko", writer, peer))
+        assertTrue(runCatching { AtoonDriveProbe.readReceipt(receipt, namespace, "atko", peer, writer) }.isFailure)
+        assertTrue(runCatching { AtoonDriveProbe.receipt(namespace, "atko", writer, peer, -1) }.isFailure)
+    }
+
+    @Test
     fun onlySettingsAreCheckpointed() {
         val changes = AtoonSettingsJournal.diff(before, after)
         assertEquals(setOf("rating/work:atoon:1", "preference/artist:y"), changes.map(j::path).toSet())

@@ -271,6 +271,8 @@
     <string name="komora_sync_initial_cancel">취소</string>
     <string name="komora_sync_manual_start">지금 동기화</string>
     <string name="komora_sync_manual_ready">동기화 기준점 설정 완료. 상대 기기에서도 설정한 후 정보를 변경하세요.</string>
+    <string name="komora_sync_receipt_wait">상대 적용 확인 대기</string>
+    <string name="komora_sync_receipt_pending">상대 적용 대기 %1$d건</string>
     <string name="komora_sync_manual_done">동기화 완료: 전송 %1$d건 / 새 수신 %2$d건</string>
     <string name="komora_sync_manual_explanation">양쪽 최초 통합을 완료하고 별점·선호 값이 같은지 확인한 후 기준점을 설정하세요. 다운로드 파일은 동기화하지 않습니다.</string>
     <string name="komora_sync_settings_title">Google Drive 동기화</string>
@@ -283,7 +285,7 @@
     <string name="komora_sync_no_success">아직 동기화 성공 기록이 없습니다.</string>
     <string name="komora_sync_last_success">마지막 성공: %1$s</string>
     <string name="komora_sync_conflict_title">서재 구조 충돌 (미적용)</string>
-    <string name="komora_sync_conflict_blocked">소속 또는 병합 구조가 다릅니다. 자동으로 덮어쓰거나 건너뛰지 않습니다.</string>
+    <string name="komora_sync_conflict_blocked">복합 충돌은 건너뛰지 않습니다. 양쪽 서재에서 해당 작품의 변경을 확인하세요. 원본 파일과 변경 이력은 유지됩니다.</string>
     <string name="komora_sync_conflict_pc">회차 구성은 동일합니다. 그룹명·순서·대표·별칭은 PC 기준으로 맞춥니다. PC에서도 PC 기준을 선택해야 합니다.</string>
     <string name="komora_sync_conflict_pc_existing">기존 그룹의 회차 추가·분리·편집이 충돌했습니다. PC 구조를 적용하고 원본 파일을 유지합니다. 양쪽 승인 후 PC에 추가 전송 대기가 있으면 다시 동기화하세요.</string>
     <string name="komora_sync_conflict_pc_overlap">일부 회차가 겹치는 새 병합입니다. PC 그룹을 유지하고 나머지 모바일 회차는 단편으로 복원합니다. 원본 파일은 유지합니다. 양쪽 승인 후 PC에서 다시 동기화하고 모바일에서 단편 이름을 받아야 합니다.</string>

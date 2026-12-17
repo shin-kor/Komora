@@ -132,10 +132,15 @@ internal class AtoonDriveProbeScreen : Screen() {
                             val token = approvalToken
                             approvalToken = null
                             conflict = null
-                            val (sent, received) = AtoonUserData.manualSync(context, binding, writer, probe, token)
+                            val (sent, received, awaiting) = AtoonUserData.manualSync(context, binding, writer, probe, token)
                             lastSuccess = System.currentTimeMillis()
                             check(previewPrefs.edit().putLong("last-success", lastSuccess).commit())
-                            message = context.stringResource(KMR.strings.komora_sync_manual_done, sent, received)
+                            val receiptStatus = if (awaiting == null) {
+                                context.stringResource(KMR.strings.komora_sync_receipt_wait)
+                            } else {
+                                context.stringResource(KMR.strings.komora_sync_receipt_pending, awaiting)
+                            }
+                            message = context.stringResource(KMR.strings.komora_sync_manual_done, sent, received) + "\n" + receiptStatus
                         }
                         check(previewPrefs.edit().putString("binding", binding.toString()).commit())
                     } else if (preview || applyInitial) {

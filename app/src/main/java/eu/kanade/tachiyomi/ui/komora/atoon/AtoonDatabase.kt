@@ -7,6 +7,13 @@ import android.database.sqlite.SQLiteOpenHelper
 import org.json.JSONArray
 
 internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komora-atoon.db", null, 12) {
+    // KMK -->
+    override fun onOpen(db: SQLiteDatabase) {
+        super.onOpen(db)
+        if (!db.isReadOnly) db.execSQL("CREATE INDEX IF NOT EXISTS sync_outbox_pending ON sync_outbox(seq) WHERE uploaded=0")
+    }
+    // KMK <--
+
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE comic (id TEXT PRIMARY KEY, url TEXT NOT NULL, title TEXT NOT NULL, cover TEXT, authors TEXT NOT NULL, tags TEXT NOT NULL, language TEXT NOT NULL, category TEXT NOT NULL, date TEXT NOT NULL, seen INTEGER NOT NULL DEFAULT 0)")
         db.execSQL("CREATE TABLE cache (key TEXT PRIMARY KEY, toon_id TEXT NOT NULL, kind TEXT NOT NULL, bytes INTEGER NOT NULL, accessed INTEGER NOT NULL)")
@@ -157,11 +164,19 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
         if (it.moveToFirst()) it.getString(0) else null
     }
     // KMK -->
+    fun uploadedThrough(): Long = readableDatabase.rawQuery(
+        "SELECT COALESCE((SELECT MIN(seq)-1 FROM sync_outbox WHERE uploaded=0),(SELECT MAX(seq) FROM sync_outbox),0)",
+        null,
+    ).use {
+        check(it.moveToFirst())
+        it.getLong(0)
+    }
+
     fun appliedThrough(peer: String): Long {
         val prefix = "$peer:"
         return readableDatabase.rawQuery(
-            "SELECT COUNT(*),COALESCE(MAX(CAST(substr(event_id,?) AS INTEGER)),0) FROM sync_inbox WHERE event_id LIKE ?",
-            arrayOf((prefix.length + 1).toString(), "$prefix%"),
+            "SELECT COUNT(*),COALESCE(MAX(CAST(substr(event_id,?) AS INTEGER)),0) FROM sync_inbox WHERE event_id >= ? AND event_id < ?",
+            arrayOf((prefix.length + 1).toString(), prefix, "$peer;"),
         ).use {
             check(it.moveToFirst())
             val last = it.getLong(1)

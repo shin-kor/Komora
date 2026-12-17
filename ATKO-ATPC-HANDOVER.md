@@ -6,11 +6,11 @@
 
 | 구분 | 저장소 / 실제 개발 브랜치 | 기능 기준 커밋 | 마지막 확인된 빌드 |
 |---|---|---|---|
-| ATPC (AToon-PC, Windows WPF .NET 8) | [shin-kor/AToon-PC](https://github.com/shin-kor/AToon-PC/tree/main) / main | 671a193168311b723085b27b51057289051f9c17 | [#63 성공](https://github.com/shin-kor/AToon-PC/actions/runs/50071093979) |
-| ATKO (Komora Android 내 Atoon 전용 기능) | [shin-kor/Komora](https://github.com/shin-kor/Komora/tree/komora-dev) / **komora-dev** | 7c5cf0ba04da996ee1d6f09dba85f9778ffddd7d | [#203 성공](https://github.com/shin-kor/Komora/actions/runs/50071089869) |
+| ATPC (AToon-PC, Windows WPF .NET 8) | [shin-kor/AToon-PC](https://github.com/shin-kor/AToon-PC/tree/main) / main | 6e67503050dab7887a6094d7750f00f2a6ae052a | [#64 성공](https://github.com/shin-kor/AToon-PC/actions/runs/50073619739) |
+| ATKO (Komora Android 내 Atoon 전용 기능) | [shin-kor/Komora](https://github.com/shin-kor/Komora/tree/komora-dev) / **komora-dev** | 3d9b1733ccade7c9688aa1faf0731c697b7cff88 | [#205 성공](https://github.com/shin-kor/Komora/actions/runs/50074686499) |
 
 - Komora의 master는 개발 대상이 아니다. 기존 Komikku 백업 Google Drive 기능과 Atoon 전용 동기화를 혼동하지 않는다.
-- 배포: PC [EXE artifact](https://github.com/shin-kor/AToon-PC/actions/runs/50071093979/artifacts/17124674904), Android [arm64 APK artifact](https://github.com/shin-kor/Komora/actions/runs/50071089869/artifacts/17125476020). GitHub 로그인 필요, 보존 기간 만료 가능. 이 링크는 기능 기준 빌드이며 문서 커밋과 무관하다.
+- 배포: PC [EXE artifact](https://github.com/shin-kor/AToon-PC/actions/runs/50073619739/artifacts/17126181244), Android [arm64 APK artifact](https://github.com/shin-kor/Komora/actions/runs/50074686499/artifacts/17127191105). GitHub 로그인 필요, 보존 기간 만료 가능. 이 링크는 기능 기준 빌드이며 문서 커밋과 무관하다.
 - 양쪽 빌드 성공은 CI 기준. E-2 실제 재시작/갱신 검증 결과는 아직 사용자에게서 확인받지 못했다.
 
 ## 2. 목표 및 사용자 확정 요구사항
@@ -229,3 +229,12 @@ F의 세부 분할은 다음 구현을 위한 권장 순서이며 사용자 확�
 
 ### 21-1. ATKO #204 빌드 수정
 - ATPC #64 CI 성공 확인. ATKO #204는 APK 컴파일 이전 `:app:spotlessKotlinApply` 단계에서 실패했다. `AtoonSyncJournal.kt:367`의 ktlint `mixed-condition-operators` 오류로, 기존 논리의 AND 하위 조건에 괄호만 추가했다. 동기화 동작 및 검증 조건 변경 없음. ATKO만 재빌드 요청하며 APK/JVM 테스트 결과는 새 CI에서 확인한다.
+
+## 22. 잔여 개발 일괄 마감 (2026-12-17, 1/2차수)
+
+- ATPC #64 / ATKO #205 CI 성공 확인. 사용자 요청에 따라 개발 차수를 추가 세분화하지 않고 이번 기능 마감과 다음 최종 점검으로 종료한다. 자동 동기화 제외.
+- F-4b: 기존 승인 기반 단일 그룹/교차 UUID/중첩 병합 해결 유지. 복수 그룹 재편·원본 삭제 경합·후속 이력이 복합된 예외의 범용 강제 수렴은 범위 밖으로 확정(안전 중단, 안내 강화). 이벤트를 임의 건너뛰거나 상대 데이터 또는 실제 ZIP/이미지를 삭제하지 않는다. 충돌 후 양쪽 데이터를 확인하되 일반 복구가 보장되지는 않는다.
+- F-5: 새 receipt JSON은 실제 적용 inbox의 연속 커서만 기록한다. 규격: schemaVersion=1, kind=applied-receipt, namespaceId, source, writerId, peerWriterId, appliedThrough; 파일명 atoon-receipt-v1-{namespace}-{source}-{writer}.json. 기존 immutable event batch와 별도이며 구버전에서 무시된다. 수동 동기화 적용 성공 뒤 고정 파일 생성/갱신 및 재조회 검증, 동일 커서 재업로드 생략, 중복 파일의 최대 유효 커서 선택. 소유권/폴더/양쪽 writer/크기/내용/커서 상한 검증. 상대 receipt 없으면 확인 대기, 있으면 현재 연속 업로드 완료 번호 - 상대 적용 번호로 적용 대기 표시. ACK는 보고용으로만 사용하며 실제 이벤트 전송·적용·삭제의 판단에 사용하지 않는다. 실패 시 재시도 가능, receipt 교환 실패 전에 이미 반영된 데이터는 기존 inbox로 보호한다.
+- SQLite의 업로드 완료 커서 조회에 부분 인덱스, inbox의 writer 조회를 PK 범위 검색으로 변경. 기존 sync_state 기준점/불변 원문/수신·송신 이력 및 version cache 유지. 확인 이력은 기기별 작은 요약 JSON으로 집약하되 **기존 이벤트 원문의 물리 압축/삭제 및 체크포인트 기반 재생 생략은 실기기 검증 없는 상태에서 도입하지 않는다**. 현재 50,000 항목/100페이지/512 KiB 단일 구조 이벤트 안전 상한 유지; 상한 초과는 중단한다. 대량 실측 및 네트워크 시험 미실시. 무제한 이력 운용을 보장하지 않는다.
+- PC startup smoke 및 Android JVM receipt 식별/검증 테스트 추가. 로컬 SQLite 쿼리(빈 큐/부분 ACK/완료/서로 다른 writer/누락 sequence)와 XML 파싱 검증. 전체 SDK/Gradle/.NET 부재로 실제 CI 및 실기기 테스트는 별도 확인.
+- 남은 **한 차수**: 전체 소스의 결함/경계/복구 처리 점검, 필요한 오류 수정 및 마지막 CI. 이후 사용자 실기기 테스트 및 발견된 버그 수정만 수행한다. 자동으로 충돌을 강제 해결하거나 기존 Drive 이벤트를 삭제하는 추가 기능 차수는 계획하지 않는다.

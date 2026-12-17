@@ -555,7 +555,7 @@ internal object AtoonUserData {
         return true
     }
 
-    suspend fun manualSync(context: Context, binding: AtoonPreviewPacket.Binding, writer: String, probe: AtoonDriveProbe, approvedConflictToken: String? = null): Pair<Int, Int> =
+    suspend fun manualSync(context: Context, binding: AtoonPreviewPacket.Binding, writer: String, probe: AtoonDriveProbe, approvedConflictToken: String? = null): Triple<Int, Int, Long?> =
         withContext(Dispatchers.IO) { lock.withLock {
             val db = AtoonRepository.get(context).db
             AtoonMergeService.recover(db)
@@ -586,7 +586,9 @@ internal object AtoonUserData {
                     works.value = db.userData()
                     mangaWorks.value = AtoonLibraryRepository.workStats(db)
                 }
-                outgoing.sumOf { it.events.size } to received
+                val uploaded = db.uploadedThrough()
+                val peerApplied = probe.exchangeReceipt(transport, registered.peerWriter, db.appliedThrough(registered.peerWriter), uploaded)
+                Triple(outgoing.sumOf { it.events.size }, received, peerApplied?.let { uploaded - it })
             }
         } }
 

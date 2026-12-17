@@ -41,6 +41,26 @@ internal class AtoonDriveProbe(private val token: String) {
             require(value.matches(Regex("[A-Za-z0-9_-]{1,200}"))) { "잘못된 Drive ID" }
             return value
         }
+        fun receipt(namespace: String, source: String, writer: String, peer: String, applied: Long): JsonObject {
+            require(AtoonSyncFixture.writer(namespace) && AtoonSyncFixture.writer(writer) && AtoonSyncFixture.writer(peer) &&
+                writer != peer && applied >= 0 && source in listOf("atpc", "atko"))
+            return JsonObject(mapOf(
+                "schemaVersion" to JsonPrimitive(1),
+                "kind" to str("applied-receipt"),
+                "namespaceId" to str(namespace),
+                "source" to str(source),
+                "writerId" to str(writer),
+                "peerWriterId" to str(peer),
+                "appliedThrough" to JsonPrimitive(applied),
+            ))
+        }
+
+        fun readReceipt(value: JsonObject, namespace: String, source: String, writer: String, peer: String): Long {
+            val through = value.getValue("appliedThrough").jsonPrimitive.content.toLong()
+            require(value == receipt(namespace, source, writer, peer, through)) { "Invalid sync receipt" }
+            return through
+        }
+
         fun name(source: String, nonce: String) = "atoon-probe-$source-$nonce.json"
         fun payload(source: String, nonce: String) = JsonObject(mapOf(
             "schemaVersion" to JsonPrimitive(1), "kind" to str("connection-probe"), "source" to str(source), "nonce" to str(nonce),
@@ -55,11 +75,13 @@ internal class AtoonDriveProbe(private val token: String) {
     }
 
     private fun json(value: JsonObject): RequestBody = value.toString().toRequestBody(jsonType)
-    private fun api(path: String, query: Map<String, String> = emptyMap(), body: RequestBody? = null, limit: Int = MAX_RESPONSE): JsonObject {
+    private fun api(path: String, query: Map<String, String> = emptyMap(), body: RequestBody? = null, limit: Int = MAX_RESPONSE, patch: Boolean = false): JsonObject {
         val url = ("https://www.googleapis.com" + path).toHttpUrl().newBuilder()
         query.forEach { (key, value) -> url.addQueryParameter(key, value) }
         val request = Request.Builder().url(url.build()).header("Authorization", "Bearer $token")
-        if (body != null) request.post(body)
+        if (body != null) {
+            if (patch) request.patch(body) else request.post(body)
+        }
         http.newCall(request.build()).execute().use { response ->
             if (response.code == 401) throw AtoonDriveUnauthorized()
             check(response.isSuccessful) { "Google API HTTP ${response.code}. 계정, 권한 및 폴더 ID를 확인하세요." }
@@ -264,6 +286,73 @@ internal class AtoonDriveProbe(private val token: String) {
     // KMK <--
 
     // KMK -->
+    // Compact applied cursor per writer; does not authorize skipping or deleting events.
+    suspend fun exchangeReceipt(journal: AtoonSyncTransportStore, peer: String, applied: Long, uploaded: Long): Long? =
+        withContext(Dispatchers.IO) {
+            val namespace = journal.namespace
+            val writer = journal.writer
+            val folder = id(journal.folder)
+            val metadata = api("/drive/v3/files/$folder", mapOf("fields" to "id,name,description,mimeType,trashed,ownedByMe"))
+            require(metadata["id"] == str(folder) && metadata["name"] == str("AToon-Sync-v1") &&
+                metadata["description"] == str("AToon sync v1 namespace $namespace") &&
+                metadata["mimeType"] == str("application/vnd.google-apps.folder") &&
+                metadata["trashed"] == JsonPrimitive(false) && metadata["ownedByMe"] == JsonPrimitive(true))
+            val prefix = "atoon-receipt-v1-$namespace-"
+            val ownName = prefix + "atko-$writer.json"
+            val peerName = prefix + "atpc-$peer.json"
+            val list = api("/drive/v3/files", mapOf(
+                "q" to "'$folder' in parents and trashed = false and (name = '$ownName' or name = '$peerName')",
+                "pageSize" to "100",
+                "fields" to "nextPageToken,incompleteSearch,files(id,name,size,mimeType,ownedByMe)",
+            ))
+            require(list["incompleteSearch"] != JsonPrimitive(true) && list["nextPageToken"]?.jsonPrimitive?.content.isNullOrEmpty()) { "Incomplete receipt listing" }
+            var ownThrough: Long? = null
+            var peerThrough: Long? = null
+            var ownId: String? = null
+            for (item in list.getValue("files").jsonArray) {
+                val file = item.jsonObject
+                val name = file.getValue("name").jsonPrimitive.content
+                val size = file["size"]?.jsonPrimitive?.content?.toLongOrNull()
+                require(name in listOf(ownName, peerName) && file["ownedByMe"] == JsonPrimitive(true) &&
+                    file["mimeType"] == str("application/json") && size != null && size in 1L..4096L)
+                val fileId = id(file.getValue("id").jsonPrimitive.content)
+                val payload = api("/drive/v3/files/$fileId", mapOf("alt" to "media"), limit = 4096)
+                if (name == ownName) {
+                    val through = readReceipt(payload, namespace, "atko", writer, peer)
+                    if (ownThrough == null || through > ownThrough) {
+                        ownThrough = through
+                        ownId = fileId
+                    }
+                } else {
+                    val through = readReceipt(payload, namespace, "atpc", peer, writer)
+                    if (peerThrough == null || through > peerThrough) peerThrough = through
+                }
+            }
+            require(!((ownThrough ?: 0L) > applied || (peerThrough ?: 0L) > uploaded)) {
+                "동기화 확인 이력이 현재 DB보다 앞섭니다. 백업 복원 여부를 확인하세요."
+            }
+            if (ownThrough != applied) {
+                val payload = receipt(namespace, "atko", writer, peer, applied)
+                val targetId = if (ownId == null) {
+                    val meta = JsonObject(mapOf(
+                        "name" to str(ownName),
+                        "parents" to kotlinx.serialization.json.JsonArray(listOf(str(folder))),
+                        "mimeType" to str("application/json"),
+                    ))
+                    val multipart = MultipartBody.Builder().setType("multipart/related".toMediaType())
+                        .addPart(json(meta)).addPart(json(payload)).build()
+                    val result = api("/upload/drive/v3/files", mapOf("uploadType" to "multipart", "fields" to "id"), multipart)
+                    id(result.getValue("id").jsonPrimitive.content)
+                } else {
+                    api("/upload/drive/v3/files/$ownId", mapOf("uploadType" to "media", "fields" to "id"), json(payload), patch = true)
+                    ownId
+                }
+                val confirmed = api("/drive/v3/files/$targetId", mapOf("alt" to "media"), limit = 4096)
+                require(readReceipt(confirmed, namespace, "atko", writer, peer) == applied) { "Receipt verification failed" }
+            }
+            peerThrough
+        }
+
     private data class PreviewFile(val name: String, val id: String, val created: Instant, val identity: AtoonPreviewPacket.Identity)
 
     suspend fun exchangeInitialPreview(binding: AtoonPreviewPacket.Binding, writer: String, snapshot: JsonObject): AtoonInitialPreview.Exchange? =
