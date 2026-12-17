@@ -155,7 +155,11 @@ internal class AtoonWorkScreen(private val mangaId: Long) : Screen() {
         preference?.let { (kind, display) -> AtoonPreferenceDialog(kind, display) { preference = null } }
         rating?.let { comic ->
             AlertDialog(onDismissRequest = { rating = null }, title = { Text("회차 별점") }, text = {
-                Row { (1..5).forEach { n -> TextButton(onClick = { scope.launch { AtoonUserData.chapterRating(context, comic.toonId, n); rating = null } }) { Text(if (n <= (users[comic.toonId]?.rating ?: 0)) "★" else "☆") } } }
+                // KMK -->
+                AtoonRatingPicker(users[comic.toonId]?.rating) { score ->
+                    scope.launch { AtoonUserData.chapterRating(context, comic.toonId, score); rating = null }
+                }
+                // KMK <--
             }, confirmButton = { TextButton(onClick = { scope.launch { AtoonUserData.chapterRating(context, comic.toonId, null); rating = null } }) { Text("미평가") } },
                 dismissButton = { TextButton(onClick = { rating = null }) { Text("취소") } })
         }
@@ -227,7 +231,7 @@ internal class AtoonWorkScreen(private val mangaId: Long) : Screen() {
                                 trailing = { IconButton(onClick = { navigator.push(AtoonOriginalScreen(comic.toonId)) }) { Icon(Icons.Outlined.ErrorOutline, contentDescription = "정보") } },
                                 footer = {
                                     TextButton(onClick = { rating = comic }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 0.dp, vertical = 2.dp)) {
-                                        Text("${(1..5).joinToString("") { if (it <= (value.rating ?: 0)) "★" else "☆" }} · ${value.reads}회", style = MaterialTheme.typography.bodySmall)
+                                        Text("${AtoonRating.stars(value.rating)} · ${value.reads}회", style = MaterialTheme.typography.bodySmall)
                                     }
                                     Text(if (chapter.read) "읽음" else if (chapter.lastPageRead > 0) "읽는 중 · ${chapter.lastPageRead + 1}페이지" else "안 읽음",
                                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

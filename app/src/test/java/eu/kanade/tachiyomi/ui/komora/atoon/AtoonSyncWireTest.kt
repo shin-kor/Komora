@@ -14,6 +14,24 @@ class AtoonSyncWireTest {
     private val writer = "00000000-0000-4000-8000-000000000002"
 
     @Test
+    fun halfStarRatingsRoundTripAndRejectOtherFractions() {
+        val j = AtoonSyncJournal
+        fun event(value: String) = j.parse(
+            """{"seq":1,"eventId":"$writer:1","at":"2026-12-18T00:00:00Z","kind":"data","expected":{},"changes":[{"entity":"rating","key":"work:atoon:1001","op":"put","value":{"value":$value}}]}""",
+        )
+        for (value in listOf("0.5", "3", "3.5", "5", "null")) {
+            val parsed = AtoonSyncWire.create(namespace, "atko", writer, listOf(event(value)))
+            assertEquals(event(value), parsed.events.single())
+        }
+        for (value in listOf("0", "2.25", "5.5", "\"3.5\"")) {
+            assertThrows(IllegalArgumentException::class.java) { AtoonSyncWire.create(namespace, "atko", writer, listOf(event(value))) }
+        }
+        assertEquals(JsonPrimitive(3), AtoonRating.json(3.0))
+        assertEquals(JsonPrimitive(3.5), AtoonRating.json(3.5))
+        assertEquals(3.5, requireNotNull(AtoonRating.parse(JsonPrimitive(3.5))), 0.0)
+    }
+
+    @Test
     fun verifiesBatchAndRejectsWrongIdentityOrFields() {
         val payload = AtoonSyncFixture.batch(namespace, "atko", writer)
         val parsed = AtoonSyncWire.parse(payload.toString(), namespace)

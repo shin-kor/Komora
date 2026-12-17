@@ -6,7 +6,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import org.json.JSONArray
 
-internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komora-atoon.db", null, 12) {
+internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komora-atoon.db", null, 13) {
     // KMK -->
     override fun onOpen(db: SQLiteDatabase) {
         super.onOpen(db)
@@ -239,11 +239,11 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
     private fun createUserTables(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE IF NOT EXISTS artist (name TEXT PRIMARY KEY, display_name TEXT NOT NULL, last_seen INTEGER NOT NULL)")
         db.execSQL("CREATE TABLE IF NOT EXISTS preference (kind TEXT NOT NULL, name TEXT NOT NULL, display_name TEXT NOT NULL, color INTEGER NOT NULL, PRIMARY KEY(kind,name))")
-        db.execSQL("CREATE TABLE IF NOT EXISTS comic_user (toon_id TEXT PRIMARY KEY, read_count INTEGER NOT NULL DEFAULT 0, rating INTEGER CHECK(rating BETWEEN 1 AND 5))")
+        db.execSQL("CREATE TABLE IF NOT EXISTS comic_user (toon_id TEXT PRIMARY KEY, read_count INTEGER NOT NULL DEFAULT 0, rating REAL CHECK(rating BETWEEN 0.5 AND 5 AND rating*2=CAST(rating*2 AS INTEGER)))")
     }
 
     private fun createMangaUserTable(db: SQLiteDatabase) {
-        db.execSQL("CREATE TABLE IF NOT EXISTS manga_user (manga_id INTEGER PRIMARY KEY, read_count INTEGER NOT NULL DEFAULT 0, rating INTEGER CHECK(rating BETWEEN 1 AND 5))")
+        db.execSQL("CREATE TABLE IF NOT EXISTS manga_user (manga_id INTEGER PRIMARY KEY, read_count INTEGER NOT NULL DEFAULT 0, rating REAL CHECK(rating BETWEEN 0.5 AND 5 AND rating*2=CAST(rating*2 AS INTEGER)))")
     }
 
 
@@ -357,14 +357,14 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
     fun mangaUserData(): Map<Long, AtoonWorkUser> = readableDatabase.rawQuery("SELECT manga_id,read_count,rating FROM manga_user", null).use { cursor ->
         buildMap {
             while (cursor.moveToNext()) {
-                put(cursor.getLong(0), AtoonWorkUser(cursor.getLong(1), if (cursor.isNull(2)) null else cursor.getInt(2)))
+                put(cursor.getLong(0), AtoonWorkUser(cursor.getLong(1), if (cursor.isNull(2)) null else cursor.getDouble(2)))
             }
         }
     }
 
     // Transitional 1:1 behavior: existing rating UI writes both levels until separate controls arrive.
-    fun setSingleWorkRating(mangaId: Long, toonId: String, rating: Int?) {
-        require(rating == null || rating in 1..5)
+    fun setSingleWorkRating(mangaId: Long, toonId: String, rating: Double?) {
+        require(AtoonRating.valid(rating))
         val db = writableDatabase
         db.beginTransaction()
         try {
@@ -379,8 +379,8 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
         }
     }
 
-    fun setMangaRating(mangaId: Long, toonId: String, rating: Int?) {
-        require(rating == null || rating in 1..5)
+    fun setMangaRating(mangaId: Long, toonId: String, rating: Double?) {
+        require(AtoonRating.valid(rating))
         val db = writableDatabase
         db.beginTransaction()
         try {
@@ -428,11 +428,11 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
     }
 
     fun userData(): Map<String, AtoonWorkUser> = readableDatabase.rawQuery("SELECT toon_id,read_count,rating FROM comic_user", null).use { c ->
-        buildMap { while (c.moveToNext()) put(c.getString(0), AtoonWorkUser(c.getLong(1), if (c.isNull(2)) null else c.getInt(2))) }
+        buildMap { while (c.moveToNext()) put(c.getString(0), AtoonWorkUser(c.getLong(1), if (c.isNull(2)) null else c.getDouble(2))) }
     }
 
-    fun setRating(id: String, rating: Int?) {
-        require(rating == null || rating in 1..5)
+    fun setRating(id: String, rating: Double?) {
+        require(AtoonRating.valid(rating))
         val db = writableDatabase
         db.execSQL("INSERT OR IGNORE INTO comic_user(toon_id) VALUES(?)", arrayOf(id))
         db.update("comic_user", ContentValues().apply { if (rating == null) putNull("rating") else put("rating", rating) }, "toon_id=?", arrayOf(id))
@@ -504,6 +504,18 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
         if (oldVersion < 10) createSyncIds(db)
         if (oldVersion < 11) createSyncJournal(db)
         if (oldVersion < 12) createManualSync(db)
+        // KMK -->
+        if (oldVersion < 13) {
+            db.execSQL("CREATE TABLE comic_user_half (toon_id TEXT PRIMARY KEY, read_count INTEGER NOT NULL DEFAULT 0, rating REAL CHECK(rating BETWEEN 0.5 AND 5 AND rating*2=CAST(rating*2 AS INTEGER)))")
+            db.execSQL("INSERT INTO comic_user_half SELECT toon_id,read_count,rating FROM comic_user")
+            db.execSQL("DROP TABLE comic_user")
+            db.execSQL("ALTER TABLE comic_user_half RENAME TO comic_user")
+            db.execSQL("CREATE TABLE manga_user_half (manga_id INTEGER PRIMARY KEY, read_count INTEGER NOT NULL DEFAULT 0, rating REAL CHECK(rating BETWEEN 0.5 AND 5 AND rating*2=CAST(rating*2 AS INTEGER)))")
+            db.execSQL("INSERT INTO manga_user_half SELECT manga_id,read_count,rating FROM manga_user")
+            db.execSQL("DROP TABLE manga_user")
+            db.execSQL("ALTER TABLE manga_user_half RENAME TO manga_user")
+        }
+        // KMK <--
     }
 
     fun allTags(): List<AtoonStoredTag> = readableDatabase.rawQuery("SELECT namespace,name,display_name,search_value,last_seen FROM tag ORDER BY name COLLATE NOCASE,namespace", null).use { cursor ->

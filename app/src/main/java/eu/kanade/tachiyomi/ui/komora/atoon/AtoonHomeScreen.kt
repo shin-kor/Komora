@@ -162,7 +162,7 @@ internal class AtoonHomeScreen : Screen() {
                                 getItemsForCategory = { category ->
                                     val items = state.getItemsForCategory(category)
                                     when (sort) {
-                                        1 -> items.sortedByDescending { users[it.libraryManga.manga.id]?.rating ?: 0 }
+                                        1 -> items.sortedByDescending { users[it.libraryManga.manga.id]?.rating ?: 0.0 }
                                         2 -> items.sortedByDescending { users[it.libraryManga.manga.id]?.reads ?: 0L }
                                         else -> items
                                     }

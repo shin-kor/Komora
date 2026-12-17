@@ -60,8 +60,8 @@ internal object AtoonSyncSnapshot {
         val repo = AtoonRepository.get(context)
         val owners = mutableSetOf<String>()
 
-        fun putRating(key: String, score: Int?) {
-            if (score != null) ratings.put(key, JSONObject().put("value", score))
+        fun putRating(key: String, score: Double?) {
+            if (score != null) ratings.put(key, JSONObject().put("value", AtoonRating.number(score)))
         }
 
         for (manga in favorites) {

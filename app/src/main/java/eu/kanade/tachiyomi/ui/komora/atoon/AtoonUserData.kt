@@ -63,7 +63,7 @@ import uy.kohesive.injekt.api.get
 import tachiyomi.presentation.core.components.material.Scaffold
 
 internal data class AtoonPreference(val kind: String, val name: String, val display: String, val color: Int)
-internal data class AtoonWorkUser(val reads: Long = 0, val rating: Int? = null)
+internal data class AtoonWorkUser(val reads: Long = 0, val rating: Double? = null)
 
 internal object AtoonUserData {
     val preferences = MutableStateFlow(emptyList<AtoonPreference>())
@@ -216,12 +216,12 @@ internal object AtoonUserData {
     }
 
     // Independent work/chapter ratings; return false when the required local identity is not yet available.
-    suspend fun syncSetRating(context: Context, key: String, value: Int?): Boolean = withContext(Dispatchers.IO) { lock.withLock {
+    suspend fun syncSetRating(context: Context, key: String, value: Double?): Boolean = withContext(Dispatchers.IO) { lock.withLock {
         setSyncRating(context, key, value)
     } }
 
-    private suspend fun setSyncRating(context: Context, key: String, value: Int?): Boolean {
-        require(value == null || value in 1..5)
+    private suspend fun setSyncRating(context: Context, key: String, value: Double?): Boolean {
+        require(AtoonRating.valid(value))
         val db = AtoonRepository.get(context).db
         AtoonMergeService.recover(db)
         val repo = Injekt.get<MangaRepository>()
@@ -516,7 +516,7 @@ internal object AtoonUserData {
             val value = change["value"]?.jsonObject
             val section = settings.getValue(entity)
             if (entity == "rating") {
-                val rating = value?.get("value")?.jsonPrimitive?.intOrNull
+                val rating = AtoonRating.parse(value?.get("value"))
                 val owner = key.substringAfter(':')
                 require(owner in j.section(baseline, if (key.startsWith("group:")) "group" else "membership")) {
                     "최초 통합에 포함되지 않은 별점 대상입니다."
@@ -529,7 +529,7 @@ internal object AtoonUserData {
                 val manga = requireNotNull(candidates.singleOrNull()) { "별점 대상 작품이 없거나 중복됩니다. 서재 구조 동기화가 필요합니다." }
                 if (key.startsWith("chapter:")) actions.add { db.setRating(manga.url, rating) }
                 else actions.add { db.setMangaRating(manga.id, manga.url, rating) }
-                if (rating == null) section.remove(key) else section[key] = j.objectOf("value" to JsonPrimitive(rating))
+                if (rating == null) section.remove(key) else section[key] = j.objectOf("value" to AtoonRating.json(rating))
             } else {
                 val kind = key.substringBefore(':')
                 val existing = db.preferences().filter { AtoonSyncSnapshot.preferenceKey(it.kind, it.name) == key }
@@ -705,7 +705,7 @@ internal object AtoonUserData {
             val eligible = current.getValue("membership").jsonObject.keys + overview.pcOnly + current.getValue("group").jsonObject.keys + newGroups.keys
             remote.getValue("rating").jsonObject.forEach { (key, entry) ->
                 if (key !in localRatings && key.substringAfter(':') in eligible) {
-                    check(setSyncRating(context, key, entry.jsonObject["value"]?.jsonPrimitive?.intOrNull))
+                    check(setSyncRating(context, key, AtoonRating.parse(entry.jsonObject["value"])))
                 }
             }
             newPreferences.forEach { (key, entry) ->
@@ -758,7 +758,7 @@ internal object AtoonUserData {
         db.recordManualEdit(listOf(path)) { db.setPreference(kind, display, color) }
         preferences.value = db.preferences()
     } }
-    suspend fun rating(context: Context, id: String, value: Int?) = withContext(Dispatchers.IO) { lock.withLock {
+    suspend fun rating(context: Context, id: String, value: Double?) = withContext(Dispatchers.IO) { lock.withLock {
         val manga = Injekt.get<MangaRepository>().getMangaByUrlAndSourceId(id, AtoonSource.ID)
         if (manga?.favorite != true) return@withLock
         val db = AtoonRepository.get(context).db
@@ -768,7 +768,7 @@ internal object AtoonUserData {
         works.value = db.userData()
         mangaWorks.value = AtoonLibraryRepository.workStats(db)
     } }
-    suspend fun workRating(context: Context, manga: Manga, value: Int?) = withContext(Dispatchers.IO) { lock.withLock {
+    suspend fun workRating(context: Context, manga: Manga, value: Double?) = withContext(Dispatchers.IO) { lock.withLock {
         val current = Injekt.get<MangaRepository>().getMangaById(manga.id)
         if (!AtoonLibraryRepository.isWork(current) || !current.favorite) return@withLock
         val db = AtoonRepository.get(context).db
@@ -778,7 +778,7 @@ internal object AtoonUserData {
         db.recordManualEdit(listOfNotNull(key?.let { "rating/$it" })) { db.setMangaRating(current.id, current.url, value) }
         mangaWorks.value = AtoonLibraryRepository.workStats(db)
     } }
-    suspend fun chapterRating(context: Context, id: String, value: Int?) = withContext(Dispatchers.IO) { lock.withLock {
+    suspend fun chapterRating(context: Context, id: String, value: Double?) = withContext(Dispatchers.IO) { lock.withLock {
         val owner = AtoonLibraryRepository.owner(id) ?: return@withLock
         val db = AtoonRepository.get(context).db
         AtoonMergeService.recover(db)
@@ -846,20 +846,49 @@ internal fun AtoonRatingControl(manga: Manga, detailed: Boolean = false) {
                 }
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("내 별점", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text((1..5).joinToString("") { if (it <= (value.rating ?: 0)) "★" else "☆" }, modifier = Modifier.clickable { show = true }, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+                    Text(AtoonRating.stars(value.rating), modifier = Modifier.clickable { show = true }, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
                 }
             }
         }
     } else {
         Surface(modifier = Modifier.clickable { show = true }, shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-            Text("${value.reads}회 · ${value.rating?.let { "★$it" } ?: "☆"}", modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("${value.reads}회 · ${value.rating?.let { "★${AtoonRating.label(it)}" } ?: "☆"}", modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
     if (show) AlertDialog(onDismissRequest = { show = false }, title = { Text("별점") }, text = {
-        Row { (1..5).forEach { n -> TextButton(onClick = { scope.launch { AtoonUserData.workRating(context, manga, n); show = false } }, contentPadding = PaddingValues(2.dp)) { Text(if (n <= (value.rating ?: 0)) "★" else "☆") } } }
+        AtoonRatingPicker(value.rating) { score ->
+            scope.launch { AtoonUserData.workRating(context, manga, score); show = false }
+        }
     }, confirmButton = { TextButton(onClick = { scope.launch { AtoonUserData.workRating(context, manga, null); show = false } }) { Text("미평가") } },
         dismissButton = { TextButton(onClick = { show = false }) { Text("취소") } })
 }
+
+// KMK -->
+@Composable
+internal fun AtoonRatingPicker(value: Double?, onSelect: (Double) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(AtoonRating.stars(value), style = MaterialTheme.typography.titleLarge)
+        for (half in listOf(true, false)) {
+            Row(Modifier.fillMaxWidth()) {
+                for (n in 1..5) {
+                    val score = n - if (half) 0.5 else 0.0
+                    TextButton(
+                        onClick = { onSelect(score) },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(2.dp),
+                    ) {
+                        Text(
+                            AtoonRating.label(score),
+                            color = if (score == value) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            fontWeight = if (score == value) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.Normal,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+// KMK <--
 
 internal class AtoonPreferencesScreen(private val kind: String) : Screen() {
     @Composable override fun Content() {

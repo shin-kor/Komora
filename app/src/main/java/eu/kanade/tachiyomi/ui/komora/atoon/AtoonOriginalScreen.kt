@@ -114,7 +114,7 @@ private fun OriginalContent(toonId: String, initial: AtoonComic? = null, onDismi
                         onArtist = { onDismiss?.invoke(); navigator.push(AtoonMainScreen("artist", it)) },
                         onTag = { onDismiss?.invoke(); navigator.push(AtoonMainScreen("tag", it)) },
                         onPreference = { kind, display -> preference = kind to display },
-                        footer = { if (owner != null) Text("열람 ${users[toonId]?.reads ?: 0}회 · 별점 ${users[toonId]?.rating ?: "-"}") },
+                        footer = { if (owner != null) Text("열람 ${users[toonId]?.reads ?: 0}회 · 별점 ${users[toonId]?.rating?.let(AtoonRating::label) ?: "-"}") },
                     )
                     TextButton(enabled = !busy, onClick = { open(true) }) { Text("읽기") }
                     TextButton(onClick = { preview = true }) { Text("미리보기") }
