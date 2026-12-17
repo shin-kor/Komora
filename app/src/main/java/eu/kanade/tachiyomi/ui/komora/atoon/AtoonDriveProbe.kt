@@ -18,13 +18,14 @@ import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.ByteArrayOutputStream
+import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 // KMK <--
 
 internal class AtoonDriveUnauthorized : IllegalStateException("Google 인증 갱신 필요")
 
-/** Only the explicitly created connection-test folder is writable. No library or image data. */
+/** Explicit connection test and production preview/transport; no library mutation. */
 internal class AtoonDriveProbe(private val token: String) {
     companion object {
         const val SCOPE = "https://www.googleapis.com/auth/drive.file"
@@ -54,7 +55,7 @@ internal class AtoonDriveProbe(private val token: String) {
     }
 
     private fun json(value: JsonObject): RequestBody = value.toString().toRequestBody(jsonType)
-    private fun api(path: String, query: Map<String, String> = emptyMap(), body: RequestBody? = null): JsonObject {
+    private fun api(path: String, query: Map<String, String> = emptyMap(), body: RequestBody? = null, limit: Int = MAX_RESPONSE): JsonObject {
         val url = ("https://www.googleapis.com" + path).toHttpUrl().newBuilder()
         query.forEach { (key, value) -> url.addQueryParameter(key, value) }
         val request = Request.Builder().url(url.build()).header("Authorization", "Bearer $token")
@@ -63,14 +64,14 @@ internal class AtoonDriveProbe(private val token: String) {
             if (response.code == 401) throw AtoonDriveUnauthorized()
             check(response.isSuccessful) { "Google API HTTP ${response.code}. 계정, 권한 및 폴더 ID를 확인하세요." }
             val data = checkNotNull(response.body)
-            require(data.contentLength() <= MAX_RESPONSE) { "응답 제한 초과" }
+            require(data.contentLength() <= limit) { "응답 제한 초과" }
             val output = ByteArrayOutputStream()
             data.byteStream().use { input ->
                 val buffer = ByteArray(8192)
                 while (true) {
                     val n = input.read(buffer)
                     if (n < 0) break
-                    require(output.size() + n <= MAX_RESPONSE) { "응답 제한 초과" }
+                    require(output.size() + n <= limit) { "응답 제한 초과" }
                     output.write(buffer, 0, n)
                 }
             }
@@ -245,5 +246,75 @@ internal class AtoonDriveProbe(private val token: String) {
         }
         received
     }
+    // KMK <--
+
+    // KMK -->
+    private data class PreviewFile(val name: String, val id: String, val created: Instant, val identity: AtoonPreviewPacket.Identity)
+
+    suspend fun exchangeInitialPreview(binding: AtoonPreviewPacket.Binding, writer: String, snapshot: JsonObject): AtoonInitialPreview.Overview? =
+        withContext(Dispatchers.IO) {
+            val namespace = binding.namespace
+            val folder = id(binding.folder)
+            val metadata = api("/drive/v3/files/$folder", mapOf("fields" to "id,name,description,mimeType,trashed,ownedByMe"))
+            require(metadata["id"] == JsonPrimitive(folder) && metadata["name"] == JsonPrimitive("AToon-Sync-v1") &&
+                metadata["description"] == JsonPrimitive("AToon sync v1 namespace $namespace") &&
+                metadata["mimeType"] == JsonPrimitive("application/vnd.google-apps.folder") &&
+                metadata["trashed"] == JsonPrimitive(false) && metadata["ownedByMe"] == JsonPrimitive(true)) { "Production sync folder binding mismatch" }
+            val local = AtoonPreviewPacket.create(namespace, "atko", writer, snapshot)
+            val prefix = "atoon-preview-v1-$namespace-"
+            val files = mutableListOf<PreviewFile>()
+            val names = mutableSetOf<String>()
+            var page: String? = null
+            var pages = 0
+            do {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                require(++pages <= 10) { "Preview history limit exceeded" }
+                val query = mutableMapOf(
+                    "q" to "'$folder' in parents and trashed = false and name contains '$prefix'",
+                    "pageSize" to "100",
+                    "fields" to "nextPageToken,incompleteSearch,files(id,name,size,mimeType,createdTime,ownedByMe)",
+                )
+                page?.let { query["pageToken"] = it }
+                val result = api("/drive/v3/files", query)
+                require(result["incompleteSearch"] != JsonPrimitive(true)) { "Preview listing incomplete" }
+                for (entry in result.getValue("files").jsonArray) {
+                    val f = entry.jsonObject
+                    val name = f.getValue("name").jsonPrimitive.content
+                    if (!name.startsWith(prefix)) continue
+                    val size = f["size"]?.jsonPrimitive?.content?.toLongOrNull()
+                    require(names.add(name) && files.size < 300 && f["mimeType"] == JsonPrimitive("application/json") &&
+                        f["ownedByMe"] == JsonPrimitive(true) && size != null && size in 1L..AtoonPreviewPacket.MAX_BYTES.toLong()) {
+                        "Preview file conflict or invalid size"
+                    }
+                    files += PreviewFile(name, id(f.getValue("id").jsonPrimitive.content),
+                        Instant.parse(f.getValue("createdTime").jsonPrimitive.content), AtoonPreviewPacket.identity(namespace, name))
+                }
+                page = result["nextPageToken"]?.jsonPrimitive?.content
+            } while (!page.isNullOrEmpty())
+            require(files.none { it.identity.source == "atko" && it.identity.writer != writer } &&
+                files.filter { it.identity.source == "atpc" }.map { it.identity.writer }.distinct().size <= 1) { "Multiple preview devices in folder" }
+            fun latest(source: String) = files.filter { it.identity.source == source }.maxWithOrNull(compareBy({ it.created }, { it.name }))
+            fun read(file: PreviewFile): AtoonPreviewPacket.Packet {
+                val data = api("/drive/v3/files/${file.id}", mapOf("alt" to "media"), limit = AtoonPreviewPacket.MAX_BYTES)
+                return AtoonPreviewPacket.parse(namespace, file.name, data)
+            }
+            val peer = latest("atpc")?.let(::read)
+            val previous = latest("atko")?.let(::read)
+            if (previous == null || previous.snapshot != local.snapshot) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                val name = local.identity.name(namespace)
+                val meta = JsonObject(mapOf(
+                    "name" to JsonPrimitive(name),
+                    "parents" to kotlinx.serialization.json.JsonArray(listOf(JsonPrimitive(folder))),
+                    "mimeType" to JsonPrimitive("application/json"),
+                ))
+                val multipart = MultipartBody.Builder().setType("multipart/related".toMediaType())
+                    .addPart(json(meta)).addPart(json(local.payload)).build()
+                val uploaded = api("/upload/drive/v3/files", mapOf("uploadType" to "multipart", "fields" to "id"), multipart)
+                val data = api("/drive/v3/files/${id(uploaded.getValue("id").jsonPrimitive.content)}", mapOf("alt" to "media"), limit = AtoonPreviewPacket.MAX_BYTES)
+                require(AtoonPreviewPacket.parse(namespace, name, data).payload == local.payload) { "Preview upload verification failed" }
+            }
+            peer?.let { AtoonInitialPreview.compare(it.snapshot, local.snapshot) }
+        }
     // KMK <--
 }

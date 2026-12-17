@@ -121,3 +121,11 @@ F의 세부 분할은 다음 구현을 위한 권장 순서이며 사용자 확�
 - **다음 작업:** 운영 namespace 명시적 등록/계정 결속 및 안전한 초기 snapshot 교환/preview UI, PC 실제 라이브러리 snapshot-diff 및 기존 Android journal outbox와 transport staging 연결(ACK bridge), 적용 DB/revision/inbox 원자성 및 복구, 일반 데이터 LWW와 구조 충돌 처리. 실제 데이터 동기화 및 자동 활성화는 사용자 승인 이후에만.
 - 현재 transport staging은 수신 검증 보관만 수행하며 적용 inbox가 아니다. 재실행/실기기/Drive 실패·중복 시험 및 배치 크기/히스토리 제한(256개) 개선, schema parser 상호 운용 검증이 남아있다. Drive 목록의 eventual consistency 때문에 물리적으로 동일 파일이 중복 생성될 수 있으나 staging은 같은 이벤트를 중복 적용하지 않는다. 현재 Android JSON 파서의 중복 객체 키 감지는 추가 보강 대상이다.
 - 이후에도 서로 의존하는 개발 작업을 최대한 묶어 저장소별 커밋 1회/빌드 1회 기준으로 진행하되, 데이터 변경 전 명시적 승인 및 안전성 테스트 유지.
+
+## 10. F-2 운영 연결 및 최초 통합 미리보기
+
+- 직전 F-1b 기반 CI: ATPC #51 및 Komora #191 성공. #190은 import-ordering 교정 후 재빌드. 실제 장치 검증은 미확인.
+- ATPC Google Drive 연결 화면에서 운영 폴더를 생성하고 namespace:folder ID 연결 코드를 복사. ATKO의 동일 연결 화면에 붙여 넣는다. 각 기기에서 명시적으로 "서재 정보 전송 및 비교"를 실행한다. PC → 모바일 → PC 순으로 실행하면 양쪽 비교 결과를 확인할 수 있다.
+- 운영 폴더명/description/소유자 확인, 실제 서재 snapshot의 공통 규격 필드 검증, 별도 immutable preview 파일, 동일 snapshot 재사용, 최대 12 MiB/300개 preview 파일 제한, 다른 동일-source 기기 감지 시 중단, PC snapshot 읽기 트랜잭션, 비교 결과 PC 전용/Android 전용/공통/구조 충돌/원본 정보 차이/정보 보완 필요 표시. 이미지/ZIP/파일경로/로컬 ID/열람 횟수는 전송하지 않는다.
+- 신규 코드: ATPC SyncPreviewPacket, DriveProbe.ExchangeInitialPreview, LibraryStore.CaptureSyncPreview; ATKO AtoonPreviewPacket, AtoonDriveProbe.exchangeInitialPreview, Drive 연결 화면 UI. 양쪽 packet 테스트 추가.
+- 현재 UI는 실제 작품 정보의 명시적 개인 Drive 전송 및 비교만 수행. **최초 통합 적용, 최신 preview 고정 및 적용 승인, 양쪽 실제 저널/outbox bridge, 일반 데이터 LWW와 충돌 처리, 자동 동기화는 미구현.** 사용자 검증 없이 실제 서재 자동 변경 금지. 실제 Drive 테스트 및 대량 데이터 성능 확인 필요. 과거 preview JSON은 자동 삭제하지 않으므로 운영 폴더 변경 시 이전 파일이 유지된다.

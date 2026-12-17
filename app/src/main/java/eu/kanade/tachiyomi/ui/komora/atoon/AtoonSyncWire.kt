@@ -128,5 +128,28 @@ internal object AtoonSyncWire {
         )
         return parse(payload.toString(), namespace)
     }
+    fun validatePreview(snapshot: JsonObject, source: String) {
+        val sections = setOf("original", "membership", "group", "standalone", "rating", "preference")
+        require(snapshot.keys == sections + setOf("schemaVersion", "source", "pending") &&
+            snapshot["schemaVersion"] == JsonPrimitive(1) && snapshot["source"] == JsonPrimitive(source))
+        val conditions = schema.getValue("properties").jsonObject.getValue("events").jsonObject
+            .getValue("items").jsonObject.getValue("allOf").jsonArray[0].jsonObject
+        for (section in sections) {
+            val structure = section in setOf("membership", "group")
+            val rules = conditions.getValue(if (structure) "else" else "then").jsonObject.getValue("properties").jsonObject
+                .getValue("changes").jsonObject.getValue("items").jsonObject
+            val values = snapshot.getValue(section).jsonObject
+            require(values.size <= 100000)
+            for ((key, value) in values) {
+                val j = AtoonSyncJournal
+                val change = j.objectOf("entity" to j.text(section), "key" to j.text(key),
+                    "op" to j.text(if (section == "standalone") "patch" else "put"), "value" to value)
+                require(match(rules, change)) { "Invalid preview entity: $section" }
+            }
+        }
+        val pending = snapshot.getValue("pending").jsonArray
+        val pattern = Regex("(?:invalid-original|invalid-group|unsupported-work|representative:[0-9a-f-]{36}|atoon:[1-9][0-9]*)")
+        require(pending.size <= 100000 && pending.all { it is JsonPrimitive && it.isString && pattern.matches(it.content) })
+    }
 }
 // KMK <--

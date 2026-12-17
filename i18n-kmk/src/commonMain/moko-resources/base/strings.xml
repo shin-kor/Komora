@@ -256,4 +256,12 @@
     <string name="komora_cancel_download">다운로드 취소</string>
     <string name="komora_page">페이지</string>
     <string name="komora_import_failed">가져오기 실패</string>
+    <string name="komora_sync_preview_title">서재 최초 통합 미리보기</string>
+    <string name="komora_sync_preview_consent">아래 버튼은 작품 정보와 별점·선호 및 구조 정보를 개인 Drive 운영 폴더에 전송합니다. 서재와 다운로드 파일은 변경하지 않습니다.</string>
+    <string name="komora_sync_preview_code">PC 운영 연결 코드</string>
+    <string name="komora_sync_preview_start">서재 정보 전송 및 비교</string>
+    <string name="komora_sync_preview_busy">서재 정보 비교 중…</string>
+    <string name="komora_sync_preview_wait">모바일 서재 정보 전송 완료. PC에서도 비교를 실행하고 다시 시도하세요.</string>
+    <string name="komora_sync_preview_result">PC 전용: %1$d / 모바일 전용: %2$d / 공통: %3$d\n구조 충돌: %4$d / 원본 정보 차이: %5$d\n정보 보완 필요: PC %6$d / 모바일 %7$d\n미리보기 완료. 서재는 변경하지 않았습니다.</string>
+    <string name="komora_sync_preview_conflicts">충돌 원본 ID: %1$s</string>
 </resources>
