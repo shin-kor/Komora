@@ -298,7 +298,7 @@ internal class AtoonDriveProbeScreen : Screen() {
                 }
                 conflict?.let { blocked ->
                     Text(blocked.message.orEmpty().take(6000))
-                    Text(context.stringResource(if (blocked.mode == "blocked") KMR.strings.komora_sync_conflict_blocked else if (blocked.mode == "pc") KMR.strings.komora_sync_conflict_pc else KMR.strings.komora_sync_conflict_same))
+                    Text(context.stringResource(if (blocked.mode == "blocked") KMR.strings.komora_sync_conflict_blocked else if (blocked.mode == "pc-merge") KMR.strings.komora_sync_conflict_pc_merge else if (blocked.mode == "pc") KMR.strings.komora_sync_conflict_pc else KMR.strings.komora_sync_conflict_same))
                     if (blocked.mode != "blocked") {
                         Button(enabled = !busy && enabled, onClick = { confirmConflict = true }) {
                             Text(context.stringResource(KMR.strings.komora_sync_conflict_confirm))
@@ -308,7 +308,7 @@ internal class AtoonDriveProbeScreen : Screen() {
                         AlertDialog(
                             onDismissRequest = { confirmConflict = false },
                             title = { Text(context.stringResource(KMR.strings.komora_sync_conflict_title)) },
-                            text = { Text(context.stringResource(if (blocked.mode == "pc") KMR.strings.komora_sync_conflict_pc else KMR.strings.komora_sync_conflict_same)) },
+                            text = { Text(context.stringResource(if (blocked.mode == "pc-merge") KMR.strings.komora_sync_conflict_pc_merge else if (blocked.mode == "pc") KMR.strings.komora_sync_conflict_pc else KMR.strings.komora_sync_conflict_same)) },
                             confirmButton = {
                                 TextButton(onClick = {
                                     confirmConflict = false

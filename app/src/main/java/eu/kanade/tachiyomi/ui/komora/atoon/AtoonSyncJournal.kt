@@ -282,6 +282,44 @@ internal object AtoonSyncJournal {
         return members(old) == members(change.getValue("value").jsonObject)
     }
 
+    // Verify the exact immutable local creation event and all original membership preconditions.
+    fun concurrentMergeGroup(baseline: JsonObject, incoming: JsonObject, local: JsonObject, clocks: Map<String, JsonElement>): String? {
+        if (baseline["pending"]?.jsonArray?.isNotEmpty() != false) return null
+        fun mergeId(event: JsonObject): String? {
+            if (str(event, "kind") != "structure") return null
+            val edits = event.getValue("changes").jsonArray.map { it.jsonObject }
+            val group = edits.singleOrNull { str(it, "entity") == "group" && str(it, "op") == "put" } ?: return null
+            val key = str(group, "key")
+            val ids = group.getValue("value").jsonObject.getValue("members").jsonArray.map { str(it.jsonObject, "originalId") }.toSet()
+            if (ids.size < 2 || edits.size != ids.size + 1 || event.getValue("expected").jsonObject["group/$key"] != JsonNull) return null
+            val members = edits.filter {
+                str(it, "entity") == "membership" && str(it, "op") == "put" &&
+                    str(it.getValue("value").jsonObject, "state") == "grouped" && str(it.getValue("value").jsonObject, "groupId") == key
+            }.map { str(it, "key") }.toSet()
+            return key.takeIf { ids == members }
+        }
+        val peer = mergeId(incoming) ?: return null
+        val own = mergeId(local) ?: return null
+        val groups = section(baseline, "group")
+        if (peer == own || peer in groups || own !in groups || "group/$peer" in clocks) return null
+        val changes = local.getValue("changes").jsonArray.map { it.jsonObject }
+        if (!equivalent(baseline, changes) || changes.any { clocks[path(it)] != local["eventId"] }) return null
+        val paths = changes.filter { str(it, "entity") == "membership" }.map(::path).toSet()
+        val peerPaths = incoming.getValue("changes").jsonArray.map { it.jsonObject }.filter { str(it, "entity") == "membership" }.map(::path).toSet()
+        val localExpected = local.getValue("expected").jsonObject
+        val peerExpected = incoming.getValue("expected").jsonObject
+        return own.takeIf { paths == peerPaths && paths.all { localExpected[it] != null && localExpected[it] == peerExpected[it] } }
+    }
+
+    fun planConcurrentMerge(baseline: JsonObject, incoming: JsonObject, localGroup: String, clocks: Map<String, JsonElement>): JsonObject {
+        val changes = incoming.getValue("changes").jsonArray.map { it.jsonObject }
+        val delete = change("group", localGroup, "delete")
+        val expected = (changes + delete).associate { path(it) to (clocks[path(it)] ?: JsonNull) }
+        // Synthetic plan only. The durable inbox must retain the original incoming event.
+        val plan = JsonObject(incoming + mapOf("changes" to JsonArray(changes + delete), "expected" to JsonObject(expected)))
+        return planGroupStructure(baseline, plan, JsonObject(clocks))
+    }
+
     fun describeConflict(baseline: JsonObject, changes: List<JsonObject>): String {
         fun describe(value: JsonObject, entity: String): String {
             if (entity != "group") return str(value, "state")

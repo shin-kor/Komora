@@ -132,6 +132,40 @@ class AtoonSettingsJournalTest {
     }
 
     @Test
+    fun sameSetConcurrentMergeCanUsePcUuidButOverlapCannot() {
+        val pc = "00000000-0000-4000-8000-000000000002"
+        val ownGroup = "00000000-0000-4000-8000-000000000003"
+        val pcGroup = "00000000-0000-4000-8000-000000000004"
+        val base = j.parse("""{"schemaVersion":1,"source":"atko","pending":[],"membership":{"atoon:1":{"state":"standalone","groupId":null},"atoon:2":{"state":"standalone","groupId":null},"atoon:3":{"state":"standalone","groupId":null}},"group":{},"original":{},"standalone":{},"rating":{},"preference":{}}""")
+        fun event(author: String, key: String, title: String, vararg ids: Int): kotlinx.serialization.json.JsonObject {
+            val members = ids.joinToString(",") { """{"originalId":"atoon:$it","alias":null}""" }
+            val group = j.parse("""{"entity":"group","key":"$key","op":"put","value":{"title":"$title","representative":"atoon:${ids.first()}","members":[$members]}}""")
+            val changes = listOf(group) + ids.map { j.parse("""{"entity":"membership","key":"atoon:$it","op":"put","value":{"state":"grouped","groupId":"$key"}}""") }
+            return j.event(author, 1, "2026-12-17T00:00:00Z", true, changes, j.objectOf())
+        }
+        val local = event(writer, ownGroup, "Mobile", 1, 2)
+        val incoming = event(pc, pcGroup, "PC", 2, 1)
+        val current = j.planGroupStructure(base, local, j.objectOf())
+        val clocks = j.updateRevisions(j.objectOf(), local)
+        assertEquals(ownGroup, j.concurrentMergeGroup(current, incoming, local, clocks))
+        assertEquals(null, j.concurrentMergeGroup(current, event(pc, pcGroup, "Overlap", 2, 3), local, clocks))
+        val target = j.planConcurrentMerge(current, incoming, ownGroup, clocks)
+        val expected = j.planGroupStructure(base, incoming, j.objectOf())
+        assertEquals(expected["group"], target["group"])
+        assertEquals(expected["membership"], target["membership"])
+        assertEquals(expected["original"], target["original"])
+        val edited = clocks + ("group/$ownGroup" to j.text("$writer:2"))
+        assertEquals(null, j.concurrentMergeGroup(current, incoming, local, edited))
+        val large = event(pc, pcGroup, "x".repeat(300 * 1024), 1, 2)
+        val batch = AtoonSyncWire.pack(ownGroup, "atpc", pc, listOf(large)).single()
+        assertEquals(listOf(large), batch.events)
+        assertTrue(batch.payload.toString().toByteArray().size > AtoonSyncWire.NORMAL_BYTES)
+        assertTrue(runCatching {
+            AtoonSyncWire.create(ownGroup, "atpc", pc, listOf(event(pc, pcGroup, "x".repeat(512 * 1024), 1, 2)))
+        }.isFailure)
+    }
+
+    @Test
     fun equivalentRevisionsAreAcceptedOnlyUntilNextChange() {
         val path = "group/00000000-0000-4000-8000-000000000002"
         val own = j.text("$writer:1")

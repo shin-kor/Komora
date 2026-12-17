@@ -212,7 +212,7 @@ internal class AtoonDriveProbe(private val token: String) {
                 "fields" to "nextPageToken,incompleteSearch,files(id,name,size,mimeType,ownedByMe,version)",
             )
             page?.let { query["pageToken"] = it }
-            val result = api("/drive/v3/files", query)
+            val result = api("/drive/v3/files", query, limit = 2 * 1024 * 1024)
             require(result["incompleteSearch"] != JsonPrimitive(true)) { "Incomplete sync listing" }
             for (entry in result.getValue("files").jsonArray) {
                 require(++listed <= 50_000) { "Sync listing limit exceeded; history maintenance required" }
@@ -236,7 +236,7 @@ internal class AtoonDriveProbe(private val token: String) {
         for (file in remote.sortedWith(compareBy({ it.writer }, { it.first }))) {
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             if (journal.isVerifiedFile(file.id, file.name, file.version)) continue
-            val data = api("/drive/v3/files/${file.id}", mapOf("alt" to "media"))
+            val data = api("/drive/v3/files/${file.id}", mapOf("alt" to "media"), limit = AtoonSyncWire.MAX_BYTES)
             val batch = AtoonSyncWire.parse(data.toString(), namespace, file.name)
             if (batch.writer == journal.writer) journal.acknowledge(batch) else received += journal.stage(batch)
             if (file.version != null) {
@@ -254,7 +254,7 @@ internal class AtoonDriveProbe(private val token: String) {
             val multipart = MultipartBody.Builder().setType("multipart/related".toMediaType())
                 .addPart(json(meta)).addPart(json(batch.payload)).build()
             val uploaded = api("/upload/drive/v3/files", mapOf("uploadType" to "multipart", "fields" to "id"), multipart)
-            val data = api("/drive/v3/files/${id(uploaded.getValue("id").jsonPrimitive.content)}", mapOf("alt" to "media"))
+            val data = api("/drive/v3/files/${id(uploaded.getValue("id").jsonPrimitive.content)}", mapOf("alt" to "media"), limit = AtoonSyncWire.MAX_BYTES)
             val confirmed = AtoonSyncWire.parse(data.toString(), namespace, batch.name)
             require(confirmed.payload == batch.payload) { "Upload verification failed" }
             journal.acknowledge(batch)

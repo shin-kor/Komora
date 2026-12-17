@@ -381,20 +381,37 @@ internal object AtoonUserData {
         var planningRevisions = JsonObject(clocks)
         if (j.str(event, "kind") == "structure") {
             val expected = event.getValue("expected").jsonObject
+            require(changes.none { j.str(it, "entity") == "group" && "retired-merge/${j.str(it, "key")}" in clocks }) { "이미 교체된 그룹의 후속 구조 변경입니다. 수동 정리가 필요합니다." }
             if (expected.any { (path, rev) -> !j.revisionMatches(clocks, path, rev) }) {
                 val same = j.equivalent(baseline, changes) && j.equivalent(captured, changes)
-                val mode = if (same) "equivalent" else if (j.canPreferPc(baseline, captured, changes, clocks, state.writer)) "pc" else "blocked"
+                val localRevision = changes.firstOrNull { j.str(it, "entity") == "membership" }?.let { clocks[j.path(it)] }?.jsonPrimitive?.content
+                val localEvent = localRevision?.takeIf { it.startsWith("${state.writer}:") }?.substringAfter(':')?.toLongOrNull()
+                    ?.let(db::syncOutboxEvent)?.let(j::parse)?.takeIf { j.str(it, "eventId") == localRevision }
+                val concurrent = if (same || localEvent == null || captured["pending"]?.jsonArray?.isNotEmpty() != false ||
+                    captured["membership"] != baseline["membership"] || captured["group"] != baseline["group"]) {
+                    null
+                } else {
+                    j.concurrentMergeGroup(baseline, event, localEvent, clocks)
+                }
+                val mode = if (same) "equivalent" else if (concurrent != null) "pc-merge" else if (j.canPreferPc(baseline, captured, changes, clocks, state.writer)) "pc" else "blocked"
                 val token = java.security.MessageDigest.getInstance("SHA-256")
                     .digest("$id|$mode|${state.snapshot}|${state.revisions}".toByteArray(Charsets.UTF_8))
                     .joinToString("") { "%02x".format(it.toInt() and 0xff) }
                 if (approvedConflictToken != token || mode == "blocked") {
-                    val details = j.describeConflict(baseline, changes)
+                    val details = j.describeConflict(baseline, changes) + if (concurrent == null) "" else
+                        "\n모바일 교체 그룹: $concurrent / " + j.str(j.section(baseline, "group").getValue(concurrent).jsonObject, "title")
                     db.syncConflict(id, event.toString(), details)
                     throw AtoonStructureConflict(id, mode, token, details)
                 }
                 if (same) {
                     changes.forEach { j.addEquivalent(clocks, j.path(it), event.getValue("eventId")) }
                     db.finishManualEvent(state, id, event.toString(), baseline.toString(), JsonObject(clocks).toString()) {}
+                    return true
+                }
+                if (concurrent != null) {
+                    val target = j.planConcurrentMerge(baseline, event, concurrent, clocks)
+                    clocks["retired-merge/$concurrent"] = clocks.getValue("group/$concurrent")
+                    AtoonSyncStructure.apply(db, baseline, target, event, j.updateRevisions(JsonObject(clocks), event))
                     return true
                 }
                 // Explicit PC preference for exactly one existing group with identical membership.

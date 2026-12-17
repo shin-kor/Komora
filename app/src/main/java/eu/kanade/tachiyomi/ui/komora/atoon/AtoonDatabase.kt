@@ -141,6 +141,11 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
     }
+    // KMK -->
+    fun syncOutboxEvent(seq: Long): String? = readableDatabase.rawQuery("SELECT event FROM sync_outbox WHERE seq=?", arrayOf(seq.toString())).use {
+        if (it.moveToFirst()) it.getString(0) else null
+    }
+    // KMK <--
     fun pendingSyncEvents(): List<String> = readableDatabase.rawQuery("SELECT event FROM sync_outbox WHERE uploaded=0 ORDER BY seq", null).use {
         buildList { while (it.moveToNext()) add(it.getString(0)) }
     }

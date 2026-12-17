@@ -6,11 +6,11 @@
 
 | 구분 | 저장소 / 실제 개발 브랜치 | 기능 기준 커밋 | 마지막 확인된 빌드 |
 |---|---|---|---|
-| ATPC (AToon-PC, Windows WPF .NET 8) | [shin-kor/AToon-PC](https://github.com/shin-kor/AToon-PC/tree/main) / main | d32653241cc253cfa2e168ac93654f393c3d6921 | [#60 성공](https://github.com/shin-kor/AToon-PC/actions/runs/49978423248) |
-| ATKO (Komora Android 내 Atoon 전용 기능) | [shin-kor/Komora](https://github.com/shin-kor/Komora/tree/komora-dev) / **komora-dev** | 3ce8cbb55ba82876d35deac361d9e9c9a25fc98b | [#199 성공](https://github.com/shin-kor/Komora/actions/runs/49978427051) |
+| ATPC (AToon-PC, Windows WPF .NET 8) | [shin-kor/AToon-PC](https://github.com/shin-kor/AToon-PC/tree/main) / main | 82c5a4c73ea049990a8511136be215128aed659d | [#61 성공](https://github.com/shin-kor/AToon-PC/actions/runs/49980048193) |
+| ATKO (Komora Android 내 Atoon 전용 기능) | [shin-kor/Komora](https://github.com/shin-kor/Komora/tree/komora-dev) / **komora-dev** | 4d62477afd3d139a29fdd1e8908b539f67608b88 | [#200 성공](https://github.com/shin-kor/Komora/actions/runs/49980044474) |
 
 - Komora의 master는 개발 대상이 아니다. 기존 Komikku 백업 Google Drive 기능과 Atoon 전용 동기화를 혼동하지 않는다.
-- 배포: PC [EXE artifact](https://github.com/shin-kor/AToon-PC/actions/runs/49978423248/artifacts/17082390163), Android [arm64 APK artifact](https://github.com/shin-kor/Komora/actions/runs/49978427051/artifacts/17081597179). GitHub 로그인 필요, 보존 기간 만료 가능. 이 링크는 기능 기준 빌드이며 문서 커밋과 무관하다.
+- 배포: PC [EXE artifact](https://github.com/shin-kor/AToon-PC/actions/runs/49980048193/artifacts/17082154152), Android [arm64 APK artifact](https://github.com/shin-kor/Komora/actions/runs/49980044474/artifacts/17081609537). GitHub 로그인 필요, 보존 기간 만료 가능. 이 링크는 기능 기준 빌드이며 문서 커밋과 무관하다.
 - 양쪽 빌드 성공은 CI 기준. E-2 실제 재시작/갱신 검증 결과는 아직 사용자에게서 확인받지 못했다.
 
 ## 2. 목표 및 사용자 확정 요구사항
@@ -196,3 +196,12 @@ F의 세부 분할은 다음 구현을 위한 권장 순서이며 사용자 확�
 - 실제 운영 JSON 목록의 요청 pageSize를 100→1000으로 조정하고 최대 100페이지 및 50,000개 반환 항목 상한을 적용한다. 반복 page token 및 불완전 조회는 안전 중단한다. API가 짧은 페이지를 반환하는 경우 페이지 상한 때문에 50,000개 이전에도 중단할 수 있다. 기존 version cache 및 파일 검증, 원문 보존, ACK 정책 유지. 파일 자동 삭제/압축은 하지 않는다.
 - PC startup smoke 및 Android 순수 journal 테스트에 독립 그룹 병합/분리, 연결된 회차 이동, 빈 변경, 순차 구조 계획 결과 확인(Android)을 추가했다. 현 환경은 전체 체크아웃/SDK/.NET/Gradle wrapper가 없어 로컬 컴파일·Spotless·실기기 검증 불가; CI 결과와 실제 양방향 검증은 별도 확인한다.
 - **남은 구현**: 서로 다른 membership/group UUID 충돌의 명시 승인 기반 복구·양쪽 수렴, 단일 대형 연결 요소의 안전 처리, 양쪽 durable ACK 및 복구 가능한 checkpoint를 기반으로 한 장기 history compaction. 대규모/네트워크 장애·재시작/실제 서재 호환 검증은 별도 수행. 이미지/ZIP/읽기 진도 및 횟수/로컬 다운로드 상태와 자동 동기화는 제외한다.
+
+## 19. F-4b 후속: 같은 원본 집합의 교차 UUID 병합 충돌 및 대형 이벤트 (2026-12-17)
+
+- 직전 ATPC #61 / ATKO #200 CI 성공 확인. 자동 동기화 제외, 실기기 테스트 보류 정책 유지.
+- 서로 다른 UUID로 **동일 원본 집합을 각각 신규 병합한 충돌**에 한해 양쪽 명시 승인으로 PC의 그룹 UUID·이름·회차 순서·대표·별칭을 선택할 수 있다. 실제 로컬 불변 outbox의 신규 그룹 put 및 전체 membership put, 동일 이전 membership revision, 현재 모든 해당 경로의 로컬 생성 revision과 현재 DB 구조를 검증한다. 그룹 수정 이력이 더 진행됐거나 구성 자체가 다르면 안전 중단한다. 두 기기 각각 승인해야 하고 한쪽 승인만으로 완료된 것으로 판단하지 않는다.
+- PC는 모바일 그룹 생성 원문을 inbox에 보존하고 해당 UUID의 퇴역 revision만 기록. 모바일은 기존 로컬 그룹을 퇴역시키고 PC 그룹으로 회차를 이동하는 계획을 기존 복구 journal로 적용하며 inbox에는 원래 PC 이벤트를 저장한다. 양쪽 공통 membership은 PC revision, 퇴역 UUID는 모바일 생성 revision으로 수렴한다. 원본/파일/읽기 정보는 삭제하지 않는다. 퇴역 그룹의 별점은 기존 모바일 이력을 보존하고 PC에 별도 퇴역 그룹 키로 기록하며 활성 PC 그룹에 덮어쓰지 않는다. 추가 퇴역 그룹 구조 이벤트는 자동 적용/건너뛰기하지 않는다. A+B vs A+C, 기존 그룹의 병합/분리 경합, 후속 변경이 있는 경합의 일반 해결은 아직 미지원.
+- 일반 JSON batch 제한 256 KiB 유지. 동일 이벤트의 중간 분할 없이 단일 structure 이벤트만 최대 512 KiB로 허용하며 그 이상 안전 중단. 수신·업로드 재검증 응답 상한도 맞추고 1000개 Drive 목록 페이지 응답 전용 상한을 2 MiB로 보완했다. **양쪽 최신 버전으로 업데이트 후 동기화**; 이전 클라이언트는 대형 이벤트를 거부한다. 전송 규격 필드/DB 마이그레이션 없음. 무제한 크기와 SQLite 대량 실측은 미지원.
+- PC smoke에 실제 교차 UUID 승인·중복 적용·퇴역 별점, 양쪽 순수 eligibility 및 대형 이벤트 허용/상한 거부 테스트 추가. 현 로컬 환경은 SDK 및 전체 체크아웃이 없어 컴파일·Spotless·실기기 검증 불가. CI 및 기기 시험은 별도로 확인한다.
+- 남은 범위: 서로 다른 원본 소속/병합 구조의 범용 수동 복구 및 수렴 프로토콜, 양쪽 durable ACK 및 복구 가능한 checkpoint 기반 이력 정리, 512 KiB 초과 연결 요소와 대량 데이터·오프라인·중단 재개 실측. 기존 이력/파일은 자동 삭제하지 않는다.
