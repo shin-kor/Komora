@@ -308,15 +308,30 @@ internal object AtoonSyncJournal {
         val peerPaths = incoming.getValue("changes").jsonArray.map { it.jsonObject }.filter { str(it, "entity") == "membership" }.map(::path).toSet()
         val localExpected = local.getValue("expected").jsonObject
         val peerExpected = incoming.getValue("expected").jsonObject
-        return own.takeIf { paths == peerPaths && paths.all { localExpected[it] != null && localExpected[it] == peerExpected[it] } }
+        val shared = paths.intersect(peerPaths)
+        if (shared.isEmpty() || shared.any { localExpected[it] == null || localExpected[it] != peerExpected[it] }) return null
+        for (path in peerPaths - paths) {
+            val key = path.removePrefix("membership/")
+            if (memberState(baseline, key) != "standalone" || key !in section(baseline, "original") ||
+                key !in section(baseline, "standalone") || (clocks[path] ?: JsonNull) != peerExpected[path]) return null
+        }
+        return own
     }
 
     fun planConcurrentMerge(baseline: JsonObject, incoming: JsonObject, localGroup: String, clocks: Map<String, JsonElement>): JsonObject {
         val changes = incoming.getValue("changes").jsonArray.map { it.jsonObject }
         val delete = change("group", localGroup, "delete")
-        val expected = (changes + delete).associate { path(it) to (clocks[path(it)] ?: JsonNull) }
+        val claimed = changes.filter { str(it, "entity") == "membership" }.map { str(it, "key") }.toSet()
+        val released = section(baseline, "group").getValue(localGroup).jsonObject.getValue("members").jsonArray
+            .map { str(it.jsonObject, "originalId") }.filter { it !in claimed }
+        val restore = released.map { key ->
+            change("membership", key, "put", objectOf("state" to text("standalone"), "groupId" to JsonNull))
+        }
+        val edits = changes + delete + restore
+        val expected = edits.associate { path(it) to (clocks[path(it)] ?: JsonNull) }
         // Synthetic plan only. The durable inbox must retain the original incoming event.
-        val plan = JsonObject(incoming + mapOf("changes" to JsonArray(changes + delete), "expected" to JsonObject(expected)))
+        // Released membership paths retain their local creation revision on both devices.
+        val plan = JsonObject(incoming + mapOf("changes" to JsonArray(edits), "expected" to JsonObject(expected)))
         return planGroupStructure(baseline, plan, JsonObject(clocks))
     }
 

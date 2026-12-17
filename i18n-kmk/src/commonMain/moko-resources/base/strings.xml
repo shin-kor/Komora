@@ -285,6 +285,7 @@
     <string name="komora_sync_conflict_title">서재 구조 충돌 (미적용)</string>
     <string name="komora_sync_conflict_blocked">소속 또는 병합 구조가 다릅니다. 자동으로 덮어쓰거나 건너뛰지 않습니다.</string>
     <string name="komora_sync_conflict_pc">회차 구성은 동일합니다. 그룹명·순서·대표·별칭은 PC 기준으로 맞춥니다. PC에서도 PC 기준을 선택해야 합니다.</string>
+    <string name="komora_sync_conflict_pc_overlap">일부 회차가 겹치는 새 병합입니다. PC 그룹을 유지하고 나머지 모바일 회차는 단편으로 복원합니다. 원본 파일은 유지합니다. 양쪽 승인 후 PC에서 다시 동기화하고 모바일에서 단편 이름을 받아야 합니다.</string>
     <string name="komora_sync_conflict_pc_merge">같은 회차로 각각 새 그룹을 만들었습니다. 모바일 그룹을 PC 그룹 ID·이름·순서·대표·별칭으로 교체합니다. 원본 파일은 유지합니다. PC에서도 PC 기준을 승인해야 합니다.</string>
     <string name="komora_sync_conflict_same">변경 결과가 이미 동일합니다. 작품은 변경하지 않고 이력만 일치시킵니다.</string>
     <string name="komora_sync_conflict_confirm">확인 후 동기화</string>

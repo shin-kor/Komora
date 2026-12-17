@@ -132,7 +132,7 @@ class AtoonSettingsJournalTest {
     }
 
     @Test
-    fun sameSetConcurrentMergeCanUsePcUuidButOverlapCannot() {
+    fun concurrentMergeSupportsIdenticalAndOverlappingMembers() {
         val pc = "00000000-0000-4000-8000-000000000002"
         val ownGroup = "00000000-0000-4000-8000-000000000003"
         val pcGroup = "00000000-0000-4000-8000-000000000004"
@@ -150,7 +150,20 @@ class AtoonSettingsJournalTest {
         val current = j.planGroupStructure(base, local, j.objectOf())
         val clocks = j.updateRevisions(j.objectOf(), local)
         assertEquals(ownGroup, j.concurrentMergeGroup(current, incoming, local, clocks))
-        assertEquals(null, j.concurrentMergeGroup(current, event(pc, pcGroup, "Overlap", 2, 3), local, clocks))
+        val overlap = event(pc, pcGroup, "Overlap", 3, 2)
+        assertEquals(ownGroup, j.concurrentMergeGroup(current, overlap, local, clocks))
+        assertEquals(null, j.concurrentMergeGroup(current, event(pc, pcGroup, "Disjoint", 3, 4), local, clocks))
+        assertEquals(null, j.concurrentMergeGroup(current, overlap, local, clocks + ("membership/atoon:3" to j.text("$writer:2"))))
+        val overlapTarget = j.planConcurrentMerge(current, overlap, ownGroup, clocks)
+        val overlapExpected = j.planGroupStructure(base, overlap, j.objectOf())
+        assertEquals(overlapExpected["group"], overlapTarget["group"])
+        assertEquals(overlapExpected["membership"], overlapTarget["membership"])
+        assertEquals(overlapExpected["standalone"], overlapTarget["standalone"])
+        assertEquals(base["original"], overlapTarget["original"])
+        val overlapClocks = j.updateRevisions(clocks, overlap)
+        assertEquals(local["eventId"], overlapClocks["membership/atoon:1"])
+        assertEquals(overlap["eventId"], overlapClocks["membership/atoon:2"])
+        assertEquals(overlap["eventId"], overlapClocks["membership/atoon:3"])
         val target = j.planConcurrentMerge(current, incoming, ownGroup, clocks)
         val expected = j.planGroupStructure(base, incoming, j.objectOf())
         assertEquals(expected["group"], target["group"])

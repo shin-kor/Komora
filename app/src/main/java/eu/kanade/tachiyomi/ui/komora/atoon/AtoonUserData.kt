@@ -384,7 +384,9 @@ internal object AtoonUserData {
             require(changes.none { j.str(it, "entity") == "group" && "retired-merge/${j.str(it, "key")}" in clocks }) { "이미 교체된 그룹의 후속 구조 변경입니다. 수동 정리가 필요합니다." }
             if (expected.any { (path, rev) -> !j.revisionMatches(clocks, path, rev) }) {
                 val same = j.equivalent(baseline, changes) && j.equivalent(captured, changes)
-                val localRevision = changes.firstOrNull { j.str(it, "entity") == "membership" }?.let { clocks[j.path(it)] }?.jsonPrimitive?.content
+                val localRevision = changes.firstOrNull {
+                    j.str(it, "entity") == "membership" && !j.revisionMatches(clocks, j.path(it), expected.getValue(j.path(it)))
+                }?.let { clocks[j.path(it)] }?.jsonPrimitive?.content
                 val localEvent = localRevision?.takeIf { it.startsWith("${state.writer}:") }?.substringAfter(':')?.toLongOrNull()
                     ?.let(db::syncOutboxEvent)?.let(j::parse)?.takeIf { j.str(it, "eventId") == localRevision }
                 val concurrent = if (same || localEvent == null || captured["pending"]?.jsonArray?.isNotEmpty() != false ||
@@ -393,13 +395,19 @@ internal object AtoonUserData {
                 } else {
                     j.concurrentMergeGroup(baseline, event, localEvent, clocks)
                 }
-                val mode = if (same) "equivalent" else if (concurrent != null) "pc-merge" else if (j.canPreferPc(baseline, captured, changes, clocks, state.writer)) "pc" else "blocked"
+                val claimed = changes.filter { j.str(it, "entity") == "membership" }.map { j.str(it, "key") }.toSet()
+                val ownMembers = concurrent?.let { j.section(baseline, "group").getValue(it).jsonObject.getValue("members").jsonArray
+                    .map { m -> j.str(m.jsonObject, "originalId") }.toSet() }.orEmpty()
+                val released = if (concurrent == null) emptySet() else ownMembers - claimed
+                val overlap = concurrent != null && ownMembers != claimed
+                val mode = if (same) "equivalent" else if (concurrent != null) (if (overlap) "pc-overlap" else "pc-merge") else if (j.canPreferPc(baseline, captured, changes, clocks, state.writer)) "pc" else "blocked"
                 val token = java.security.MessageDigest.getInstance("SHA-256")
                     .digest("$id|$mode|${state.snapshot}|${state.revisions}".toByteArray(Charsets.UTF_8))
                     .joinToString("") { "%02x".format(it.toInt() and 0xff) }
                 if (approvedConflictToken != token || mode == "blocked") {
-                    val details = j.describeConflict(baseline, changes) + if (concurrent == null) "" else
-                        "\n모바일 교체 그룹: $concurrent / " + j.str(j.section(baseline, "group").getValue(concurrent).jsonObject, "title")
+                    val details = j.describeConflict(baseline, changes) + (if (concurrent == null) "" else
+                        "\n모바일 교체 그룹: $concurrent / " + j.str(j.section(baseline, "group").getValue(concurrent).jsonObject, "title")) +
+                        (if (released.isEmpty()) "" else "\n단편으로 복원: " + released.sorted().joinToString(", "))
                     db.syncConflict(id, event.toString(), details)
                     throw AtoonStructureConflict(id, mode, token, details)
                 }
