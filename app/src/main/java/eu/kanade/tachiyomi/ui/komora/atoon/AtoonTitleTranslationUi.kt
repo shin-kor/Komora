@@ -117,7 +117,7 @@ internal fun AtoonTitleTranslationButton(id: String, original: String, styled: B
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val titles by AtoonTitleTranslations.titles.collectAsState()
-    val saved = titles[id]?.takeIf { it.original == original }
+    val saved = titles.savedTitle(id, original)
     var busy by remember(id, original) { mutableStateOf(false) }
     var pending by remember(id, original) { mutableStateOf<String?>(null) }
     var error by remember(id, original) { mutableStateOf<String?>(null) }

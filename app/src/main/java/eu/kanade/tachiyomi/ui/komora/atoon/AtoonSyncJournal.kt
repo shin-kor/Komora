@@ -22,7 +22,7 @@ internal class AtoonStructureConflict(
 
 /** Pure v1 change planning. It deliberately does not access Drive or local manga IDs. */
 internal object AtoonSyncJournal {
-    val entities = listOf("original", "standalone", "rating", "preference", "membership", "group")
+    val entities = listOf("original", "standalone", "rating", "preference", "translation", "membership", "group")
     private val originalKey = Regex("atoon:[1-9][0-9]*")
     fun objectOf(vararg pairs: Pair<String, JsonElement>) = JsonObject(mapOf(*pairs))
     fun text(value: String) = JsonPrimitive(value)
@@ -61,7 +61,7 @@ internal object AtoonSyncJournal {
                             data += change(entity, key, if (entity == "original" && a == null) "put" else "patch", fields)
                     }
                     "rating" -> data += change(entity, key, "put", b ?: objectOf("value" to JsonNull))
-                    "preference" -> data += change(entity, key, if (b == null) "delete" else "put", b)
+                    "preference", "translation" -> data += change(entity, key, if (b == null) "delete" else "put", b)
                     "membership" -> if (b != null || a != removed()) structure += change(entity, key, "put", b ?: removed())
                     "group" -> structure += change(entity, key, if (b == null) "delete" else "put", b)
                 }

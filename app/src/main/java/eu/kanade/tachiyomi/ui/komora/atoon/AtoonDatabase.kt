@@ -6,7 +6,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import org.json.JSONArray
 
-internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komora-atoon.db", null, 13) {
+internal class AtoonDatabase(private val context: Context) : SQLiteOpenHelper(context, "komora-atoon.db", null, 14) {
     // KMK -->
     override fun onOpen(db: SQLiteDatabase) {
         super.onOpen(db)
@@ -27,6 +27,9 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
         createSyncIds(db)
         createSyncJournal(db)
         createManualSync(db)
+        // KMK -->
+        createTranslations(db)
+        // KMK <--
     }
 
     private fun createSyncIds(db: SQLiteDatabase) {
@@ -235,6 +238,52 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
         db.execSQL("CREATE TABLE IF NOT EXISTS tag (namespace TEXT NOT NULL, name TEXT NOT NULL COLLATE NOCASE, display_name TEXT NOT NULL, search_value TEXT NOT NULL, last_seen INTEGER NOT NULL, PRIMARY KEY(namespace,name))")
         db.execSQL("CREATE INDEX IF NOT EXISTS tag_name ON tag(name COLLATE NOCASE)")
     }
+
+    // KMK -->
+    private fun createTranslations(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS title_translation (sync_key TEXT PRIMARY KEY, original TEXT NOT NULL, translated TEXT NOT NULL)")
+        // Migrate the old local-only preferences once, inside SQLite's schema transaction.
+        context.getSharedPreferences("atoon_title_translation", Context.MODE_PRIVATE).all.forEach { (name, raw) ->
+            if (!name.startsWith("title:") || raw !is String) return@forEach
+            val id = name.removePrefix("title:")
+            val value = runCatching {
+                val json = org.json.JSONObject(raw)
+                AtoonTranslatedTitle(json.getString("original"), json.getString("translated"))
+            }.getOrNull() ?: return@forEach
+            if (value.original.isBlank() || value.translated.isBlank()) return@forEach
+            val key = AtoonSyncSnapshot.originalId(id) ?: if (id.startsWith(AtoonLibraryRepository.GROUP_PREFIX)) {
+                val suffix = id.removePrefix(AtoonLibraryRepository.GROUP_PREFIX)
+                if (suffix.matches(Regex("legacy-[0-9]+"))) {
+                    db.execSQL("INSERT OR IGNORE INTO sync_group_identity(local_url,uuid) VALUES(?,?)", arrayOf(id, java.util.UUID.randomUUID().toString()))
+                    db.rawQuery("SELECT uuid FROM sync_group_identity WHERE local_url=?", arrayOf(id)).use {
+                        check(it.moveToFirst())
+                        "group:" + it.getString(0)
+                    }
+                } else {
+                    runCatching { "group:" + AtoonSyncJournal.uuid(suffix) }.getOrNull()
+                }
+            } else null
+            if (key != null) db.execSQL("INSERT OR IGNORE INTO title_translation VALUES(?,?,?)", arrayOf(key, value.original, value.translated))
+        }
+    }
+
+    fun titleTranslations(): Map<String, AtoonTranslatedTitle> =
+        readableDatabase.rawQuery("SELECT sync_key,original,translated FROM title_translation", null).use { cursor ->
+            buildMap {
+                while (cursor.moveToNext()) put(cursor.getString(0), AtoonTranslatedTitle(cursor.getString(1), cursor.getString(2)))
+            }
+        }
+
+    fun legacyTitleKeys(): Map<String, String> =
+        readableDatabase.rawQuery("SELECT local_url,uuid FROM sync_group_identity", null).use { cursor ->
+            buildMap { while (cursor.moveToNext()) put(cursor.getString(0), "group:" + cursor.getString(1)) }
+        }
+
+    fun setTitleTranslation(key: String, value: AtoonTranslatedTitle?) {
+        if (value == null) writableDatabase.delete("title_translation", "sync_key=?", arrayOf(key))
+        else writableDatabase.execSQL("INSERT OR REPLACE INTO title_translation VALUES(?,?,?)", arrayOf(key, value.original, value.translated))
+    }
+    // KMK <--
 
     private fun createUserTables(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE IF NOT EXISTS artist (name TEXT PRIMARY KEY, display_name TEXT NOT NULL, last_seen INTEGER NOT NULL)")
@@ -504,6 +553,9 @@ internal class AtoonDatabase(context: Context) : SQLiteOpenHelper(context, "komo
         if (oldVersion < 10) createSyncIds(db)
         if (oldVersion < 11) createSyncJournal(db)
         if (oldVersion < 12) createManualSync(db)
+        // KMK -->
+        if (oldVersion < 14) createTranslations(db)
+        // KMK <--
         // KMK -->
         if (oldVersion < 13) {
             db.execSQL("CREATE TABLE comic_user_half (toon_id TEXT PRIMARY KEY, read_count INTEGER NOT NULL DEFAULT 0, rating REAL CHECK(rating BETWEEN 0.5 AND 5 AND rating*2=CAST(rating*2 AS INTEGER)))")

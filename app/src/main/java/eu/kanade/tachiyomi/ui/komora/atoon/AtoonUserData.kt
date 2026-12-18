@@ -283,7 +283,7 @@ internal object AtoonUserData {
             }
             val peer = requireNotNull(exchange.peerWriter)
             require(AtoonSyncFixture.writer(peer) && peer != writer)
-            db.initManualSync(AtoonDatabase.ManualBinding(binding.namespace, binding.folder, writer, peer), current.toString())
+            db.initManualSync(AtoonDatabase.ManualBinding(binding.namespace, binding.folder, writer, peer), AtoonSettingsJournal.initialBaseline(current, exchange.remote).toString())
         } }
 
     private suspend fun manualCheckpoint(context: Context, db: AtoonDatabase, binding: AtoonDatabase.ManualBinding): List<AtoonSyncWire.Batch> {
@@ -515,7 +515,14 @@ internal object AtoonUserData {
             val op = j.str(change, "op")
             val value = change["value"]?.jsonObject
             val section = settings.getValue(entity)
-            if (entity == "rating") {
+            if (entity == "translation") {
+                val translated = if (op == "delete") null else AtoonTranslatedTitle(
+                    j.str(requireNotNull(value), "original"),
+                    j.str(value, "translated"),
+                )
+                actions.add { db.setTitleTranslation(key, translated) }
+                if (translated == null) section.remove(key) else section[key] = requireNotNull(value)
+            } else if (entity == "rating") {
                 val rating = AtoonRating.parse(value?.get("value"))
                 val owner = key.substringAfter(':')
                 require(owner in j.section(baseline, if (key.startsWith("group:")) "group" else "membership")) {
@@ -586,6 +593,7 @@ internal object AtoonUserData {
                         }
                     }
                 } finally {
+                    AtoonTitleTranslations.refresh(db)
                     preferences.value = db.preferences()
                     works.value = db.userData()
                     mangaWorks.value = AtoonLibraryRepository.workStats(db)
@@ -708,6 +716,16 @@ internal object AtoonUserData {
                     check(setSyncRating(context, key, AtoonRating.parse(entry.jsonObject["value"])))
                 }
             }
+            // KMK -->
+            val localTranslations = j.section(current, "translation")
+            j.section(remote, "translation").forEach { (key, entry) ->
+                if (key !in localTranslations) {
+                    val value = entry.jsonObject
+                    db.setTitleTranslation(key, AtoonTranslatedTitle(j.str(value, "original"), j.str(value, "translated")))
+                }
+            }
+            AtoonTitleTranslations.refresh(db)
+            // KMK <--
             newPreferences.forEach { (key, entry) ->
                 check(setSyncPreference(context, key, requireNotNull(entry.jsonObject.str("displayName")), entry.jsonObject.str("color")))
             }
@@ -751,6 +769,18 @@ internal object AtoonUserData {
         if (!AtoonLibraryRepository.isGroup(manga)) db.seedMangaUsers(listOf(manga.id to manga.url))
         mangaWorks.value = AtoonLibraryRepository.workStats(db)
     } }
+    // KMK -->
+    suspend fun titleTranslation(context: Context, id: String, value: AtoonTranslatedTitle?) = withContext(Dispatchers.IO) { lock.withLock {
+        val db = AtoonRepository.get(context).db
+        val key = if (id.startsWith(AtoonLibraryRepository.GROUP_PREFIX)) {
+            "group:" + AtoonSyncSnapshot.groupId(id, db)
+        } else requireNotNull(AtoonSyncSnapshot.originalId(id))
+        require(value == null || (value.original.isNotBlank() && value.translated.isNotBlank()))
+        db.recordManualEdit(listOf("translation/$key")) { db.setTitleTranslation(key, value) }
+        AtoonTitleTranslations.refresh(db)
+    } }
+    // KMK <--
+
     suspend fun preference(context: Context, kind: String, display: String, color: Int?) = withContext(Dispatchers.IO) { lock.withLock {
         val db = AtoonRepository.get(context).db
         AtoonMergeService.recover(db)

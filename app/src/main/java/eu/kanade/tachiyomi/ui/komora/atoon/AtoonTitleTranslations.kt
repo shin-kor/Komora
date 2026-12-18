@@ -31,8 +31,15 @@ import javax.crypto.spec.GCMParameterSpec
 
 internal data class AtoonTranslatedTitle(val original: String, val translated: String)
 
+internal fun Map<String, AtoonTranslatedTitle>.savedTitle(id: String, original: String): AtoonTranslatedTitle? {
+    val key = AtoonSyncSnapshot.originalId(id) ?: if (id.startsWith(AtoonLibraryRepository.GROUP_PREFIX)) {
+        "group:" + id.removePrefix(AtoonLibraryRepository.GROUP_PREFIX)
+    } else id
+    return (this[key] ?: this[id])?.takeIf { it.original == original }
+}
+
 internal fun Map<String, AtoonTranslatedTitle>.displayTitle(id: String, original: String): String =
-    this[id]?.takeIf { it.original == original }?.translated ?: original
+    savedTitle(id, original)?.translated ?: original
 
 // Accept opaque API keys, including newer dotted formats, without allowing whitespace or header control characters.
 internal fun isAtoonTranslationApiKey(value: String): Boolean =
@@ -45,11 +52,10 @@ internal object AtoonTitleTranslations {
     const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
     private const val PREFS = "atoon_title_translation"
     private const val MODEL = "model"
-    private const val ENTRY = "title:"
     private const val KEY_ALIAS = "komora_atoon_title_gemini"
     private val mutableTitles = MutableStateFlow<Map<String, AtoonTranslatedTitle>>(emptyMap())
     val titles = mutableTitles.asStateFlow()
-    private var loaded = false
+    @Volatile private var loaded = false
     private val client = OkHttpClient.Builder()
         .retryOnConnectionFailure(false)
         .followRedirects(false)
@@ -63,43 +69,20 @@ internal object AtoonTitleTranslations {
     fun hasKey(context: Context): Boolean = keyFile(context).baseFile.exists()
 
     suspend fun load(context: Context) = withContext(Dispatchers.IO) {
-        synchronized(this@AtoonTitleTranslations) {
-            loadLocked(context)
-        }
+        if (!loaded) refresh(AtoonRepository.get(context).db)
     }
 
-    private fun loadLocked(context: Context) {
-        if (loaded) return
-        mutableTitles.value = buildMap {
-            prefs(context).all.forEach { (key, value) ->
-                if (key.startsWith(ENTRY) && value is String) {
-                    runCatching {
-                        val json = JSONObject(value)
-                        put(key.removePrefix(ENTRY), AtoonTranslatedTitle(json.getString("original"), json.getString("translated")))
-                    }
-                }
-            }
-        }
+    @Synchronized
+    fun refresh(db: AtoonDatabase) {
+        val saved = db.titleTranslations()
+        mutableTitles.value = saved + db.legacyTitleKeys().mapNotNull { (local, key) ->
+            saved[key]?.let { local to it }
+        }.toMap()
         loaded = true
     }
 
-    suspend fun save(context: Context, id: String, original: String, translated: String?) = withContext(Dispatchers.IO) {
-        synchronized(this@AtoonTitleTranslations) {
-            loadLocked(context)
-            val editor = prefs(context).edit()
-            if (translated == null) {
-                editor.remove(ENTRY + id)
-            } else {
-                val value = JSONObject().put("original", original).put("translated", translated)
-                editor.putString(ENTRY + id, value.toString())
-            }
-            check(editor.commit())
-            mutableTitles.value = if (translated == null) {
-                mutableTitles.value - id
-            } else {
-                mutableTitles.value + (id to AtoonTranslatedTitle(original, translated))
-            }
-        }
+    suspend fun save(context: Context, id: String, original: String, translated: String?) {
+        AtoonUserData.titleTranslation(context, id, translated?.let { AtoonTranslatedTitle(original, it) })
     }
 
     private fun store(): KeyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }

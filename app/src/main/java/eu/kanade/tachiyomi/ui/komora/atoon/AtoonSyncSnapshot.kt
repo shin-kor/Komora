@@ -140,10 +140,16 @@ internal object AtoonSyncSnapshot {
             preferences.put(key, JSONObject().put("displayName", p.display)
                 .put("color", String.format(Locale.ROOT, "#%06X", p.color and 0xFFFFFF)))
         }
+        // KMK -->
+        val translations = JSONObject()
+        db.titleTranslations().forEach { (key, title) ->
+            translations.put(key, JSONObject().put("original", title.original).put("translated", title.translated))
+        }
+        // KMK <--
         return JSONObject().put("schemaVersion", 1).put("source", "atko")
             .put("original", original).put("membership", membership).put("group", groups)
             .put("standalone", standalone).put("rating", ratings).put("preference", preferences)
-            .put("pending", pending)
+            .put("translation", translations).put("pending", pending)
     }
 }
 

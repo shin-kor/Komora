@@ -10,7 +10,7 @@ import java.time.Instant
 /** Rating/preference subset of v1. Preserve the other baseline sections for subsequent stages. */
 internal object AtoonSettingsJournal {
     private val j = AtoonSyncJournal
-    val entities = listOf("rating", "preference")
+    val entities = listOf("rating", "preference", "translation")
 
     private fun same(entity: String, a: JsonElement?, b: JsonElement?): Boolean {
         if (a == null || b == null) return a == b
@@ -21,11 +21,17 @@ internal object AtoonSettingsJournal {
         j.ready(local)
         j.ready(remote)
         if (listOf("membership", "group").any { local[it] != remote[it] }) return false
-        return entities.all { entity ->
+        return entities.filterNot { it == "translation" }.all { entity ->
             val a = j.section(local, entity)
             val b = j.section(remote, entity)
             a.keys == b.keys && a.all { (key, value) -> same(entity, value, b[key]) }
         }
+    }
+
+    fun initialBaseline(local: JsonObject, remote: JsonObject): JsonObject {
+        val other = j.section(remote, "translation")
+        val common = j.section(local, "translation").filter { (key, value) -> value == other[key] }
+        return JsonObject(local + ("translation" to JsonObject(common)))
     }
 
     fun scope(baseline: JsonObject, current: JsonObject): JsonObject {
@@ -37,7 +43,7 @@ internal object AtoonSettingsJournal {
     }
 
     fun replaceSettings(baseline: JsonObject, current: JsonObject) =
-        JsonObject(baseline + entities.associateWith { current.getValue(it) })
+        JsonObject(baseline + entities.associateWith { j.section(current, it) })
 
     fun diff(before: JsonObject, after: JsonObject): List<JsonObject> = buildList {
         for (entity in entities) {
@@ -48,7 +54,7 @@ internal object AtoonSettingsJournal {
                 val fresh = b[key]
                 if (same(entity, old, fresh)) continue
                 val fields = mutableMapOf<String, JsonElement>("entity" to j.text(entity), "key" to j.text(key))
-                if (entity == "preference" && fresh == null) {
+                if (entity != "rating" && fresh == null) {
                     fields["op"] = j.text("delete")
                 } else {
                     fields["op"] = j.text("put")
