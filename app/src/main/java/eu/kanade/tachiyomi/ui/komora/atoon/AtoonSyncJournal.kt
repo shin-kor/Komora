@@ -17,6 +17,8 @@ internal class AtoonStructureConflict(
     val mode: String,
     val approvalToken: String,
     details: String,
+    val dataPath: String? = null,
+    val localSeq: Long = 0,
 ) : IllegalStateException(details)
 // KMK <--
 

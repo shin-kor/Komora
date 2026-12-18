@@ -3,6 +3,9 @@ package eu.kanade.tachiyomi.ui.komora.atoon
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import java.time.Instant
 
@@ -12,7 +15,7 @@ internal object AtoonSettingsJournal {
     private val j = AtoonSyncJournal
     val entities = listOf("rating", "preference", "translation")
 
-    private fun same(entity: String, a: JsonElement?, b: JsonElement?): Boolean {
+    fun same(entity: String, a: JsonElement?, b: JsonElement?): Boolean {
         if (a == null || b == null) return a == b
         return if (entity == "preference") a.jsonObject["color"] == b.jsonObject["color"] else a == b
     }
@@ -27,7 +30,7 @@ internal object AtoonSettingsJournal {
 
     fun compatible(local: JsonObject, remote: JsonObject): Boolean = compatibilityIssue(local, remote) == null
 
-    fun compatibilityIssue(local: JsonObject, remote: JsonObject): String? {
+    fun compatibilityIssue(local: JsonObject, remote: JsonObject, includeSettings: Boolean = true): String? {
         j.ready(local)
         j.ready(remote)
         val problems = mutableListOf<String>()
@@ -40,15 +43,19 @@ internal object AtoonSettingsJournal {
         }
         compare("membership", "서재 등록", j.section(local, "membership"), j.section(remote, "membership"))
         compare("group", "병합 구성", j.section(local, "group"), j.section(remote, "group"))
-        compare("rating", "현재 서재 별점", activeRatings(local), activeRatings(remote))
-        compare("preference", "선호 태그/작가", j.section(local, "preference"), j.section(remote, "preference"))
+        if (includeSettings) {
+            compare("rating", "현재 서재 별점", activeRatings(local), activeRatings(remote))
+            compare("preference", "선호 태그/작가", j.section(local, "preference"), j.section(remote, "preference"))
+        }
         return problems.takeIf { it.isNotEmpty() }?.joinToString("\n")
     }
 
     fun initialBaseline(local: JsonObject, remote: JsonObject): JsonObject {
         val other = j.section(remote, "translation")
         val common = j.section(local, "translation").filter { (key, value) -> value == other[key] }
-        return JsonObject(local + mapOf("translation" to JsonObject(common), "rating" to activeRatings(local)))
+        val rating = activeRatings(local).filter { (key, value) -> same("rating", value, activeRatings(remote)[key]) }
+        val preference = j.section(local, "preference").filter { (key, value) -> same("preference", value, j.section(remote, "preference")[key]) }
+        return JsonObject(local + mapOf("translation" to JsonObject(common), "rating" to JsonObject(rating), "preference" to JsonObject(preference)))
     }
 
     fun scope(baseline: JsonObject, current: JsonObject): JsonObject {
@@ -81,6 +88,49 @@ internal object AtoonSettingsJournal {
             }
         }
     }
+
+    fun causalEvent(event: JsonObject, seen: Long) = JsonObject(event + ("seen" to JsonPrimitive(seen)))
+    fun dataPath(change: JsonObject) = if (j.str(change, "op") == "patch") j.metadataPath(change) else j.path(change)
+    fun concurrentLocalSequence(event: JsonObject, prior: JsonElement?, writer: String): Long {
+        val seen = event["seen"]?.jsonPrimitive?.content?.toLongOrNull() ?: return 0
+        val id = prior?.jsonObject?.let { j.str(it, "eventId") } ?: return 0
+        return id.substringAfter(':').toLongOrNull()?.takeIf { id.startsWith("$writer:") && it > seen } ?: 0
+    }
+    fun localChange(baseline: JsonObject, change: JsonObject): JsonObject {
+        val entity = j.str(change, "entity")
+        val key = j.str(change, "key")
+        val item = j.section(baseline, entity)[key]
+        val fields = mutableMapOf<String, JsonElement>("entity" to j.text(entity), "key" to j.text(key))
+        if (j.str(change, "op") == "patch") {
+            val field = change.getValue("value").jsonObject.keys.single()
+            fields["op"] = j.text("patch")
+            fields["value"] = j.objectOf(field to (item?.jsonObject?.get(field) ?: JsonNull))
+        } else if (item != null || entity == "rating") {
+            fields["op"] = j.text("put")
+            fields["value"] = item ?: j.objectOf("value" to JsonNull)
+        } else fields["op"] = j.text("delete")
+        return JsonObject(fields)
+    }
+    fun describeDataChange(change: JsonObject): String {
+        if (j.str(change, "op") == "delete") return "삭제 / 미등록"
+        val value = change.getValue("value").jsonObject
+        return when (j.str(change, "entity")) {
+            "rating" -> AtoonRating.parse(value["value"])?.let { AtoonRating.label(it) + "점" } ?: "미평가"
+            "preference" -> j.str(value, "displayName") + " · " + j.str(value, "color")
+            "translation" -> j.str(value, "translated")
+            else -> if (j.str(change, "op") == "patch") {
+                val field = value.values.single()
+                if (field == JsonNull) "초기화" else if (field is JsonPrimitive) field.content else field.toString()
+            } else value.toString()
+        }
+    }
+    fun sameChange(a: JsonObject, b: JsonObject) = j.str(a, "op") == j.str(b, "op") &&
+        same(j.str(a, "entity"), a["value"], b["value"])
+    fun supersedes(candidate: JsonObject, original: JsonObject, path: String, localSeq: Long) =
+        j.str(candidate, "eventId").substringBefore(':') == j.str(original, "eventId").substringBefore(':') &&
+            j.str(candidate, "seq").toLong() > j.str(original, "seq").toLong() &&
+            (candidate["seen"]?.jsonPrimitive?.content?.toLongOrNull() ?: -1) >= localSeq &&
+            candidate.getValue("changes").jsonArray.any { dataPath(it.jsonObject) == path }
 
     fun clock(event: JsonObject) = j.objectOf("at" to event.getValue("at"), "eventId" to event.getValue("eventId"))
 

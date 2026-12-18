@@ -29,6 +29,7 @@ internal object AtoonSyncMetadata {
         updated: JsonObject,
         comic: AtoonComic,
         clocks: JsonObject,
+        resolution: JsonObject? = null,
     ) = withContext(NonCancellable) {
         val change = event.getValue("changes").jsonArray.single().jsonObject
         val key = j.str(change, "key")
@@ -62,6 +63,7 @@ internal object AtoonSyncMetadata {
             "oldCover" to (manga.thumbnailUrl?.let(j::text) ?: JsonNull), "newCover" to (targetCover?.let(j::text) ?: JsonNull),
             "original" to original, "alias" to (alias?.let(j::text) ?: JsonNull),
             "grouped" to kotlinx.serialization.json.JsonPrimitive(grouped),
+            "resolution" to (resolution ?: JsonNull),
         )
         check(j.memberState(current, key) in listOf("standalone", "grouped"))
         db.prepareMerge(plan.toString())
@@ -127,7 +129,7 @@ internal object AtoonSyncMetadata {
             require(pageCount != null && pageCount in 1..5000)
             AtoonRepository.get(Injekt.get<Application>()).rememberPageCount(url, pageCount, durable = true)
         }
-        db.finishManualEvent(state, id, event.toString(), plan.getValue("target").toString(), plan.getValue("clocks").toString()) {
+        db.finishManualEvent(state, id, event.toString(), plan.getValue("target").toString(), plan.getValue("clocks").toString(), plan["resolution"]?.takeUnless { it == JsonNull }?.toString()) {
             db.putComics(listOf(comic))
             if (!grouped) db.setAlias(manga.id, url, plan.optional("alias").orEmpty())
             db.clearMerge()

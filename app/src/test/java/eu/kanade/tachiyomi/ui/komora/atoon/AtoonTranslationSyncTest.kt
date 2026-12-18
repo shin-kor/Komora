@@ -41,6 +41,31 @@ class AtoonTranslationSyncTest {
     }
 
     @Test
+    fun initialPreferenceMismatchAndCausalConflictChoice() {
+        val green = j.parse("""{"displayName":"sample","color":"#00FF00"}""")
+        val red = j.parse("""{"displayName":"sample","color":"#FF0000"}""")
+        val key = "tag:sample"
+        val local = j.setSection(before, "preference", key, green)
+        val remote = j.setSection(before, "preference", key, red)
+        assertEquals(null, AtoonSettingsJournal.compatibilityIssue(local, remote, includeSettings = false))
+        val baseline = AtoonSettingsJournal.initialBaseline(local, remote)
+        assertTrue(j.section(baseline, "preference").isEmpty())
+        val own = AtoonSettingsJournal.diff(baseline, local).single()
+        val their = AtoonSettingsJournal.diff(baseline, remote).single()
+        val peer = "00000000-0000-4000-8000-000000000003"
+        val ownEvent = AtoonSettingsJournal.causalEvent(j.event(writer, 1, "2026-12-19T00:00:00Z", false, listOf(own), JsonObject(emptyMap())), 0)
+        val theirEvent = AtoonSettingsJournal.causalEvent(j.event(peer, 1, "2026-12-19T00:00:00Z", false, listOf(their), JsonObject(emptyMap())), 0)
+        assertEquals(ownEvent, AtoonSyncWire.create(namespace, "atko", writer, listOf(ownEvent)).events.single())
+        assertEquals(1L, AtoonSettingsJournal.concurrentLocalSequence(theirEvent, AtoonSettingsJournal.clock(ownEvent), writer))
+        assertFalse(AtoonSettingsJournal.sameChange(AtoonSettingsJournal.localChange(local, their), their))
+        val resolution = AtoonSettingsJournal.causalEvent(j.event(peer, 2, "2026-12-19T00:00:01Z", false, listOf(own), JsonObject(emptyMap())), 1)
+        assertEquals(0L, AtoonSettingsJournal.concurrentLocalSequence(resolution, AtoonSettingsJournal.clock(ownEvent), writer))
+        assertTrue(AtoonSettingsJournal.supersedes(resolution, theirEvent, "preference/$key", 1))
+        assertFalse(AtoonSettingsJournal.supersedes(resolution, theirEvent, "rating/$key", 1))
+        assertTrue(AtoonSettingsJournal.sameChange(own, AtoonSettingsJournal.localChange(local, their)))
+    }
+
+    @Test
     fun translationPutAndResetUseIndependentDataEvents() {
         val value = j.parse("""{"original":"Original","translated":"번역"}""")
         val after = j.setSection(before, "translation", "atoon:123", value)

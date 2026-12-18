@@ -279,7 +279,7 @@ internal object AtoonUserData {
             check(prefs.getBoolean(binding.namespace, false)) { "최초 통합 적용을 먼저 실행하세요." }
             val current = AtoonSyncJournal.parse(AtoonSyncSnapshot.capture(context, db).toString())
             check(current == exchange.local) { "서재 정보가 변경되었습니다. 다시 비교하세요." }
-            val issue = AtoonSettingsJournal.compatibilityIssue(current, exchange.remote)
+            val issue = AtoonSettingsJournal.compatibilityIssue(current, exchange.remote, includeSettings = false)
             check(issue == null) { "동기화 기준점 불일치:\n$issue\n양쪽 값을 일치시킨 후 다시 실행하세요." }
             val peer = requireNotNull(exchange.peerWriter)
             require(AtoonSyncFixture.writer(peer) && peer != writer)
@@ -295,6 +295,7 @@ internal object AtoonUserData {
         val captured = j.parse(AtoonSyncSnapshot.capture(context, db).toString())
         val clocks = j.parse(state.revisions).toMutableMap()
         val events = mutableListOf<String>()
+        val seen = db.appliedThrough(binding.peerWriter)
         fun queue(event: JsonObject) {
             AtoonSyncWire.create(binding.namespace, "atko", state.writer, listOf(event))
             events.add(event.toString())
@@ -315,7 +316,8 @@ internal object AtoonUserData {
         }
         val structuralChanges = j.groupChanges(baseline, captured)
         for (structure in j.structureComponents(baseline, captured, structuralChanges)) {
-            val event = j.event(state.writer, state.next + events.size, java.time.Instant.now().toString(), true, structure, JsonObject(clocks))
+            val planned = j.event(state.writer, state.next + events.size, java.time.Instant.now().toString(), true, structure, JsonObject(clocks))
+            val event = if (structure.size == 1 && j.str(structure.single(), "entity") == "group" && j.str(structure.single(), "op") == "put") AtoonSettingsJournal.causalEvent(planned, seen) else planned
             baseline = j.planGroupStructure(baseline, event, JsonObject(clocks))
             queue(event)
             structure.forEach { j.advanceStructure(clocks, j.path(it), event.getValue("eventId")) }
@@ -323,7 +325,7 @@ internal object AtoonUserData {
         for (change in j.metadataChanges(baseline, captured)) {
             val path = j.metadataPath(change)
             val at = db.manualEditTime(path) ?: java.time.Instant.now().toString()
-            val event = j.event(state.writer, state.next + events.size, AtoonSettingsJournal.causalTime(at, clocks[path]), false, listOf(change), JsonObject(emptyMap()))
+            val event = AtoonSettingsJournal.causalEvent(j.event(state.writer, state.next + events.size, AtoonSettingsJournal.causalTime(at, clocks[path]), false, listOf(change), JsonObject(emptyMap())), seen)
             queue(event)
             clocks[path] = AtoonSettingsJournal.clock(event)
             baseline = j.applyMetadata(baseline, change)
@@ -332,7 +334,7 @@ internal object AtoonUserData {
         for (change in AtoonSettingsJournal.diff(baseline, current)) {
             val path = j.path(change)
             val at = db.manualEditTime(path) ?: java.time.Instant.ofEpochMilli(System.currentTimeMillis()).toString()
-            val event = j.event(state.writer, state.next + events.size, AtoonSettingsJournal.causalTime(at, clocks[path]), false, listOf(change), JsonObject(emptyMap()))
+            val event = AtoonSettingsJournal.causalEvent(j.event(state.writer, state.next + events.size, AtoonSettingsJournal.causalTime(at, clocks[path]), false, listOf(change), JsonObject(emptyMap())), seen)
             queue(event)
             clocks[path] = AtoonSettingsJournal.clock(event)
         }
@@ -378,12 +380,73 @@ internal object AtoonUserData {
         }
         val clocks = j.parse(state.revisions).toMutableMap()
         val changes = event.getValue("changes").jsonArray.map { it.jsonObject }
+        require((event["seen"]?.jsonPrimitive?.content?.toLongOrNull() ?: -1) < state.next) { "상대 변경 이력의 기준 번호가 올바르지 않습니다." }
+        var resolution: JsonObject? = null
+        fun chooseData(change: JsonObject, path: String): Boolean {
+            val prior = clocks[path]
+            val localSeq = AtoonSettingsJournal.concurrentLocalSequence(event, prior, state.writer)
+            if (localSeq > 0) {
+                val local = AtoonSettingsJournal.localChange(baseline, change)
+                if (!AtoonSettingsJournal.sameChange(local, change)) {
+                    val token = "$id|$path|$prior|$local"
+                    if (approvedConflictToken == "$token:defer") return false
+                    val keep = approvedConflictToken == "$token:local"
+                    if (!keep && approvedConflictToken != "$token:remote") {
+                        throw AtoonStructureConflict(id, "data", token, "$path\n모바일: ${AtoonSettingsJournal.describeDataChange(local)}\nPC: ${AtoonSettingsJournal.describeDataChange(change)}", path, localSeq)
+                    }
+                    var at = AtoonSettingsJournal.causalTime(j.str(event, "at"), prior)
+                    at = AtoonSettingsJournal.causalTime(at, AtoonSettingsJournal.clock(event))
+                    val chosen = AtoonSettingsJournal.causalEvent(j.event(state.writer, state.next, at, false,
+                        listOf(if (keep) local else change), JsonObject(emptyMap())), journalSequence(event))
+                    AtoonSyncWire.create(binding.namespace, "atko", state.writer, listOf(chosen))
+                    resolution = chosen
+                    clocks[path] = AtoonSettingsJournal.clock(chosen)
+                    return !keep
+                }
+            }
+            if ("seen" !in event && !AtoonSettingsJournal.newer(event, prior)) return false
+            clocks[path] = AtoonSettingsJournal.clock(event)
+            return true
+        }
         var planningRevisions = JsonObject(clocks)
         if (j.str(event, "kind") == "structure") {
             val expected = event.getValue("expected").jsonObject
             require(changes.none { j.str(it, "entity") == "group" && "retired-merge/${j.str(it, "key")}" in clocks }) { "이미 교체된 그룹의 후속 구조 변경입니다. 수동 정리가 필요합니다." }
             if (expected.any { (path, rev) -> !j.revisionMatches(clocks, path, rev) }) {
                 val same = j.equivalent(baseline, changes) && j.equivalent(captured, changes)
+                if ("seen" in event && j.canPreferPc(baseline, captured, changes, clocks, state.writer)) {
+                    val change = changes.single()
+                    val path = j.path(change)
+                    val revision = clocks.getValue(path)
+                    val seq = revision.jsonPrimitive.content.substringAfter(':').toLong()
+                    if (same) {
+                        j.addEquivalent(clocks, path, event.getValue("eventId"))
+                    } else {
+                        val local = AtoonSettingsJournal.localChange(baseline, change)
+                        val token = "$id|$path|$revision|$local"
+                        if (approvedConflictToken != "$token:defer") {
+                            val keep = approvedConflictToken == "$token:local"
+                            if (!keep && approvedConflictToken != "$token:remote") {
+                                throw AtoonStructureConflict(id, "data", token, "$path\n모바일: ${AtoonSettingsJournal.describeDataChange(local)}\nPC: ${AtoonSettingsJournal.describeDataChange(change)}", path, seq)
+                            }
+                            val selected = if (keep) local else change
+                            val chosen = AtoonSettingsJournal.causalEvent(j.event(state.writer, state.next, java.time.Instant.now().toString(), true,
+                                listOf(selected), j.objectOf(path to event.getValue("eventId"))), journalSequence(event))
+                            AtoonSyncWire.create(binding.namespace, "atko", state.writer, listOf(chosen))
+                            if (keep) {
+                                j.advanceStructure(clocks, path, chosen.getValue("eventId"))
+                                db.finishManualEvent(state, id, event.toString(), baseline.toString(), JsonObject(clocks).toString(), chosen.toString()) {}
+                            } else {
+                                val target = j.planGroupStructure(baseline, event, JsonObject(clocks + expected))
+                                j.advanceStructure(clocks, path, chosen.getValue("eventId"))
+                                AtoonSyncStructure.apply(db, baseline, target, event, JsonObject(clocks), resolution = chosen)
+                            }
+                            return true
+                        }
+                    }
+                    db.finishManualEvent(state, id, event.toString(), baseline.toString(), JsonObject(clocks).toString()) {}
+                    return true
+                }
                 val localRevision = changes.firstOrNull {
                     !j.revisionMatches(clocks, j.path(it), expected.getValue(j.path(it))) &&
                         clocks[j.path(it)]?.jsonPrimitive?.content?.startsWith("${state.writer}:") == true
@@ -472,15 +535,14 @@ internal object AtoonUserData {
                     member != null && member == j.memberState(captured, key) &&
                     (entity == "original" || member == "standalone")) { "원본 메타데이터 대상 충돌" }
                 val path = j.metadataPath(change)
-                if (!AtoonSettingsJournal.newer(event, clocks[path])) {
-                    db.finishManualEvent(state, id, event.toString(), baseline.toString(), JsonObject(clocks).toString()) {}
+                if (!chooseData(change, path)) {
+                    db.finishManualEvent(state, id, event.toString(), baseline.toString(), JsonObject(clocks).toString(), resolution?.toString()) {}
                     return true
                 }
                 val updated = j.applyMetadata(captured, change)
                 val info = j.section(updated, "original").getValue(key).jsonObject
                 val comic = manualComic(context, key, info)
-                clocks[path] = AtoonSettingsJournal.clock(event)
-                AtoonSyncMetadata.apply(db, state, event, captured, updated, comic, JsonObject(clocks))
+                AtoonSyncMetadata.apply(db, state, event, captured, updated, comic, JsonObject(clocks), resolution)
                 return true
             }
             require(entity == "membership" && j.str(event, "kind") == "structure")
@@ -525,7 +587,7 @@ internal object AtoonUserData {
             val key = j.str(change, "key")
             val path = j.path(change)
             require(entity in AtoonSettingsJournal.entities) { "이 버전에서 지원하지 않는 변경 이벤트입니다." }
-            if (!AtoonSettingsJournal.newer(event, clocks[path])) continue
+            if (!chooseData(change, path)) continue
             val op = j.str(change, "op")
             val value = change["value"]?.jsonObject
             val section = settings.getValue(entity)
@@ -567,10 +629,9 @@ internal object AtoonUserData {
                     section[key] = j.objectOf("displayName" to j.text(display), "color" to j.text(colorText.uppercase(java.util.Locale.ROOT)))
                 }
             }
-            clocks[path] = AtoonSettingsJournal.clock(event)
         }
         val next = JsonObject(baseline + settings.mapValues { JsonObject(it.value) })
-        db.finishManualEvent(state, id, event.toString(), next.toString(), JsonObject(clocks).toString()) {
+        db.finishManualEvent(state, id, event.toString(), next.toString(), JsonObject(clocks).toString(), resolution?.toString()) {
             actions.forEach { it() }
         }
         return true
@@ -602,7 +663,13 @@ internal object AtoonUserData {
                         val page = transport.stagedPage(registered.peerWriter, after)
                         if (page.isEmpty()) break
                         for (event in page) {
-                            if (applyManualEvent(context, db, event, registered, approvedConflictToken)) received++
+                            try {
+                                if (applyManualEvent(context, db, event, registered, approvedConflictToken)) received++
+                            } catch (conflict: AtoonStructureConflict) {
+                                val path = conflict.dataPath
+                                if (path == null || !transport.staged().any { AtoonSettingsJournal.supersedes(it, event, path, conflict.localSeq) }) throw conflict
+                                if (applyManualEvent(context, db, event, registered, conflict.approvalToken + ":defer")) received++
+                            }
                             after = journalSequence(event)
                         }
                     }
@@ -611,6 +678,14 @@ internal object AtoonUserData {
                     preferences.value = db.preferences()
                     works.value = db.userData()
                     mangaWorks.value = AtoonLibraryRepository.workStats(db)
+                }
+                val resolutions = manualCheckpoint(context, db, registered)
+                if (resolutions.isNotEmpty()) {
+                    transport.queueEvents(resolutions)
+                    probe.exchangeSync(transport, registered.peerWriter)
+                    resolutions.forEach { batch ->
+                        batch.events.forEach { event -> db.ackSyncEvent(journalSequence(event), event.toString()) }
+                    }
                 }
                 val uploaded = db.uploadedThrough()
                 val peerApplied = try {
@@ -623,7 +698,7 @@ internal object AtoonUserData {
                     val detail = if (e is IllegalStateException || e is IllegalArgumentException) e.message.orEmpty() else "연결 또는 응답 오류"
                     throw IllegalStateException("변경 데이터 처리 완료 후 상대 적용 확인 실패. 다시 동기화하세요. $detail", e)
                 }
-                Triple(outgoing.sumOf { it.events.size }, received, peerApplied?.let { uploaded - it })
+                Triple((outgoing + resolutions).sumOf { it.events.size }, received, peerApplied?.let { uploaded - it })
             }
         } }
 

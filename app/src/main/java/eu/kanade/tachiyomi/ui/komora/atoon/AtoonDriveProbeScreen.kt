@@ -327,11 +327,24 @@ internal class AtoonDriveProbeScreen : Screen() {
                 conflict?.let { blocked ->
                     SyncSection(context.stringResource(KMR.strings.komora_sync_conflict_title)) {
                         Text(blocked.message.orEmpty().take(6000), color = MaterialTheme.colorScheme.error)
+                        if (blocked.mode == "data") {
+                            Text("선택한 값은 새 변경 이력으로 양쪽에 반영됩니다. 선택 전에는 덮어쓰지 않습니다.")
+                            Button(enabled = !busy && enabled, onClick = {
+                                approvalToken = blocked.approvalToken + ":local"
+                                authorize(interactive = false, manual = true)
+                            }) { Text("모바일 값 유지") }
+                            Button(enabled = !busy && enabled, onClick = {
+                                approvalToken = blocked.approvalToken + ":remote"
+                                authorize(interactive = false, manual = true)
+                            }) { Text("PC 값 적용") }
+                            TextButton(onClick = { conflict = null }) { Text("나중에 선택") }
+                        } else {
                         Text(context.stringResource(if (blocked.mode == "blocked") KMR.strings.komora_sync_conflict_blocked else if (blocked.mode == "pc-existing") KMR.strings.komora_sync_conflict_pc_existing else if (blocked.mode == "pc-overlap") KMR.strings.komora_sync_conflict_pc_overlap else if (blocked.mode == "pc-merge") KMR.strings.komora_sync_conflict_pc_merge else if (blocked.mode == "pc") KMR.strings.komora_sync_conflict_pc else KMR.strings.komora_sync_conflict_same))
                         if (blocked.mode != "blocked") {
                             Button(enabled = !busy && enabled, onClick = { confirmConflict = true }) {
                                 Text(context.stringResource(KMR.strings.komora_sync_conflict_confirm))
                             }
+                        }
                         }
                     }
                     if (confirmConflict) {
@@ -446,7 +459,7 @@ internal class AtoonDriveProbeScreen : Screen() {
                                 modifier = Modifier.fillMaxWidth(),
                             ) { Text(context.stringResource(KMR.strings.komora_sync_initial_apply)) }
                         }
-                        Text(context.stringResource(KMR.strings.komora_sync_manual_explanation), style = MaterialTheme.typography.bodySmall)
+                        Text("양쪽 최초 통합을 완료한 뒤 기준점을 설정하세요. 별점·선호 차이는 이후 동기화에서 병합하거나 충돌 시 선택합니다. 다운로드 파일은 공유하지 않습니다.", style = MaterialTheme.typography.bodySmall)
                         Button(
                             enabled = loaded && !busy && enabled && imported && syncCode.isNotBlank(),
                             onClick = { authorize(interactive = false, manual = true) },

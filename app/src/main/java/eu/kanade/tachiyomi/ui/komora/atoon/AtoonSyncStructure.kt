@@ -63,7 +63,7 @@ internal object AtoonSyncStructure {
         return j.objectOf("favorites" to JsonObject(rows), "groups" to JsonObject(groups))
     }
 
-    suspend fun apply(db: AtoonDatabase, current: JsonObject, target: JsonObject, event: JsonObject, revisions: JsonObject, initial: Boolean = false) = withContext(NonCancellable) {
+    suspend fun apply(db: AtoonDatabase, current: JsonObject, target: JsonObject, event: JsonObject, revisions: JsonObject, initial: Boolean = false, resolution: JsonObject? = null) = withContext(NonCancellable) {
         val beforeGroups = j.section(current, "group"); val afterGroups = j.section(target, "group")
         val changedGroups = (beforeGroups.keys + afterGroups.keys).filter { beforeGroups[it] != afterGroups[it] }
         val beforeMembers = j.section(current, "membership"); val afterMembers = j.section(target, "membership")
@@ -98,7 +98,7 @@ internal object AtoonSyncStructure {
         }
         val plan = j.objectOf("kind" to j.text("sync-structure"), "event" to event, "target" to target,
             "revisions" to revisions, "urls" to urls, "groupUrls" to groupUrls, "before" to before, "after" to after,
-            "initial" to JsonPrimitive(initial), "splitNames" to JsonObject(splitNames))
+            "initial" to JsonPrimitive(initial), "splitNames" to JsonObject(splitNames), "resolution" to (resolution ?: kotlinx.serialization.json.JsonNull))
         // KMK <--
         db.prepareMerge(plan.toString())
         database.await(inTransaction = true) {
@@ -200,7 +200,7 @@ internal object AtoonSyncStructure {
         // KMK <--
         val event = plan.getValue("event").jsonObject
         db.finishSyncStructure(j.str(event, "eventId"), event.toString(), target.toString(),
-            plan.getValue("revisions").toString(), groups, retired)
+            plan.getValue("revisions").toString(), groups, retired, plan["resolution"]?.takeUnless { it == kotlinx.serialization.json.JsonNull }?.toString())
     }
 }
 

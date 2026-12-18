@@ -95,7 +95,7 @@ internal class AtoonDatabase(private val context: Context) : SQLiteOpenHelper(co
     }
 
     // Every supported remote setting lives in this SQLite DB; commit values, inbox and revision together.
-    fun finishManualEvent(previous: SyncState, id: String, payload: String, snapshot: String, revisions: String, apply: () -> Unit) {
+    fun finishManualEvent(previous: SyncState, id: String, payload: String, snapshot: String, revisions: String, resolution: String? = null, apply: () -> Unit) {
         val db = writableDatabase
         db.beginTransaction()
         try {
@@ -105,7 +105,10 @@ internal class AtoonDatabase(private val context: Context) : SQLiteOpenHelper(co
                 put("event_id", id)
                 put("payload", payload)
             })
-            writeSyncState(snapshot, revisions, previous.next)
+            if (resolution != null) db.insertOrThrow("sync_outbox", null, ContentValues().apply {
+                put("seq", previous.next); put("event", resolution)
+            })
+            writeSyncState(snapshot, revisions, previous.next + if (resolution == null) 0L else 1L)
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
     }
@@ -216,7 +219,7 @@ internal class AtoonDatabase(private val context: Context) : SQLiteOpenHelper(co
 
     // Common DB commit is replayable from merge_journal; finish aliases, revision, inbox together.
     fun finishSyncStructure(eventId: String, event: String, snapshot: String, revisions: String,
-        groups: Map<Long, Map<String, String>>, retired: List<Long>) {
+        groups: Map<Long, Map<String, String>>, retired: List<Long>, resolution: String? = null) {
         val db = writableDatabase
         db.beginTransaction()
         try {
@@ -224,7 +227,10 @@ internal class AtoonDatabase(private val context: Context) : SQLiteOpenHelper(co
             groups.forEach { (id, names) -> replaceAliases(id, names) }
             retired.filter { it !in groups }.forEach { db.delete("group_alias", "group_id=?", arrayOf(it.toString())) }
             db.insertOrThrow("sync_inbox", null, ContentValues().apply { put("event_id", eventId); put("payload", event) })
-            writeSyncState(snapshot, revisions, state.next)
+            if (resolution != null) db.insertOrThrow("sync_outbox", null, ContentValues().apply {
+                put("seq", state.next); put("event", resolution)
+            })
+            writeSyncState(snapshot, revisions, state.next + if (resolution == null) 0L else 1L)
             clearMerge()
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
