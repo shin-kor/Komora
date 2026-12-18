@@ -1,6 +1,25 @@
 package eu.kanade.tachiyomi.ui.komora.atoon
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.OpenInNew
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.clickable
+import tachiyomi.domain.manga.repository.MangaRepository
+import eu.kanade.domain.manga.interactor.UpdateManga
+import uy.kohesive.injekt.Injekt
+import uy.kohesive.injekt.api.get
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.material3.Surface
@@ -35,7 +54,6 @@ import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.util.Screen
-import eu.kanade.tachiyomi.ui.manga.MangaScreen
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.webview.WebViewScreen
 import kotlinx.coroutines.CancellationException
@@ -68,6 +86,8 @@ private fun OriginalContent(toonId: String, initial: AtoonComic? = null, onDismi
         val users by AtoonUserData.works.collectAsState()
         var comic by remember(toonId) { mutableStateOf(initial) }
         var owner by remember { mutableStateOf<Manga?>(null) }
+        var membershipReady by remember(toonId) { mutableStateOf(false) }
+        var confirmRemove by remember(toonId) { mutableStateOf(false) }
         var loading by remember(toonId) { mutableStateOf(initial == null) }
         var busy by remember { mutableStateOf(false) }
         var error by remember { mutableStateOf<String?>(null) }
@@ -79,25 +99,60 @@ private fun OriginalContent(toonId: String, initial: AtoonComic? = null, onDismi
                     AtoonUserData.load(context)
                     comic = repo.comic(toonId) ?: initial
                     owner = AtoonLibraryRepository.owner(toonId)
+                    membershipReady = true
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) { error = e.message ?: "원본 조회 실패" }
                 finally { loading = false }
             }
         }
-        fun open(read: Boolean) {
+        fun open() {
             val original = comic ?: return
             if (busy) return
             busy = true
             scope.launch {
                 try {
                     val (manga, chapter) = ensureAtoonChapter(original)
-                    if (read) { onDismiss?.invoke(); context.startActivity(ReaderActivity.newIntent(context, manga.id, chapter.id)) }
-                    else { onDismiss?.invoke(); navigator.push(MangaScreen(manga.id, fromSource = true)) }
+                    onDismiss?.invoke(); context.startActivity(ReaderActivity.newIntent(context, manga.id, chapter.id))
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) { error = e.message ?: "원본 열기 실패" }
                 finally { busy = false }
             }
         }
+        fun changeFavorite(add: Boolean) {
+            val original = comic ?: return
+            if (busy || !membershipReady) return
+            busy = true
+            scope.launch {
+                try {
+                    val current = AtoonLibraryRepository.owner(toonId)
+                    if (add && current == null) {
+                        val (manga, _) = ensureAtoonChapter(original)
+                        Injekt.get<MangaRepository>().setMangaCategories(manga.id, emptyList())
+                        check(Injekt.get<UpdateManga>().awaitUpdateFavorite(manga.id, true))
+                        AtoonUserData.seedWork(context, manga)
+                    } else if (!add && current != null) {
+                        val members = AtoonLibraryRepository.chapters(current)
+                        if (members.size != 1 || current.url != toonId) {
+                            onDismiss?.invoke()
+                            navigator.push(AtoonWorkScreen(current.id))
+                            return@launch
+                        }
+                        check(Injekt.get<UpdateManga>().awaitUpdateFavorite(current.id, false))
+                    }
+                    owner = AtoonLibraryRepository.owner(toonId)
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) {
+                    error = e.message ?: "서재 변경 실패"
+                } finally { busy = false }
+            }
+        }
+        if (confirmRemove) AlertDialog(
+            onDismissRequest = { confirmRemove = false },
+            title = { Text("서재에서 제거") },
+            text = { Text("기존 별점 및 열람 기록은 유지됩니다. 병합된 작품은 작품 관리 화면에서 관리할 수 있습니다.") },
+            confirmButton = { TextButton(onClick = { confirmRemove = false; changeFavorite(false) }) { Text("제거") } },
+            dismissButton = { TextButton(onClick = { confirmRemove = false }) { Text("취소") } },
+        )
         if (preview) comic?.let { AtoonPreviewDialog(repo, it) { preview = false } }
         preference?.let { (kind, display) -> AtoonPreferenceDialog(kind, display) { preference = null } }
         Scaffold(topBar = { AppBar(title = "원본 상세", navigateUp = { if (onDismiss != null) onDismiss() else navigator.pop() }) }) { padding ->
@@ -110,23 +165,52 @@ private fun OriginalContent(toonId: String, initial: AtoonComic? = null, onDismi
                     AtoonComicItem(
                         repo = repo, comic = original, coverWidth = width, preferences = preferences,
                         fullTitle = true,
-                        onOpen = { open(true) }, onPreview = { preview = true },
+                        onOpen = { open() }, onPreview = { preview = true },
                         onArtist = { onDismiss?.invoke(); navigator.push(AtoonMainScreen("artist", it)) },
                         onTag = { onDismiss?.invoke(); navigator.push(AtoonMainScreen("tag", it)) },
                         onPreference = { kind, display -> preference = kind to display },
+                        trailing = {
+                            val added = owner != null
+                            IconButton(enabled = membershipReady && !busy, onClick = {
+                                if (added) confirmRemove = true else changeFavorite(true)
+                            }) {
+                                Icon(if (added) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                    contentDescription = if (added) "서재에서 제거" else "서재에 추가",
+                                    tint = if (added) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        },
                         footer = { if (owner != null) Text("열람 ${users[toonId]?.reads ?: 0}회 · 별점 ${users[toonId]?.rating?.let(AtoonRating::label) ?: "-"}") },
                     )
-                    // KMK -->
-                    Column(Modifier.padding(horizontal = 16.dp)) {
-                        AtoonTitleTranslationButton(original.toonId, original.title)
+                    HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                    Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
+                            Column(Modifier.weight(1f)) {
+                                AtoonTitleTranslationButton(original.toonId, original.title, styled = true)
+                            }
+                            FilledTonalButton(
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                onClick = { onDismiss?.invoke(); navigator.push(WebViewScreen(url = original.detailUrl, initialTitle = original.title)) },
+                            ) {
+                                Icon(Icons.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Text("원본 사이트", Modifier.padding(start = 6.dp))
+                            }
+                        }
+                        owner?.let { parent ->
+                            Surface(
+                                modifier = Modifier.fillMaxWidth().clickable { onDismiss?.invoke(); navigator.push(AtoonWorkScreen(parent.id)) },
+                                shape = MaterialTheme.shapes.medium,
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                            ) {
+                                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("소속 작품", style = MaterialTheme.typography.labelSmall)
+                                        Text(parent.title, style = MaterialTheme.typography.titleSmall)
+                                    }
+                                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                                }
+                            }
+                        }
                     }
-                    // KMK <--
-                    TextButton(enabled = !busy, onClick = { open(true) }) { Text("읽기") }
-                    TextButton(onClick = { preview = true }) { Text("미리보기") }
-                    val parent = owner
-                    if (parent != null) TextButton(onClick = { onDismiss?.invoke(); navigator.push(AtoonWorkScreen(parent.id)) }) { Text("소속 작품: ${parent.title}") }
-                    else TextButton(enabled = !busy, onClick = { open(false) }) { Text("서재 등록 및 관리") }
-                    TextButton(onClick = { onDismiss?.invoke(); navigator.push(WebViewScreen(url = original.detailUrl, initialTitle = original.title)) }) { Text("원본 사이트") }
                     error?.let { Text(it, Modifier.padding(16.dp)) }
                 }
             }

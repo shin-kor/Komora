@@ -1,6 +1,13 @@
 package eu.kanade.tachiyomi.ui.komora.atoon
 
 // KMK -->
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Translate
+import androidx.compose.material3.Icon
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -106,7 +113,7 @@ internal fun AtoonTranslationSettings() {
 }
 
 @Composable
-internal fun AtoonTitleTranslationButton(id: String, original: String) {
+internal fun AtoonTitleTranslationButton(id: String, original: String, styled: Boolean = false) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val titles by AtoonTitleTranslations.titles.collectAsState()
@@ -115,8 +122,7 @@ internal fun AtoonTitleTranslationButton(id: String, original: String) {
     var pending by remember(id, original) { mutableStateOf<String?>(null) }
     var error by remember(id, original) { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { AtoonTitleTranslations.load(context) }
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        TextButton(enabled = !busy && original.isNotBlank(), onClick = {
+    val translateAction: () -> Unit = {
             busy = true
             error = null
             scope.launch {
@@ -140,13 +146,13 @@ internal fun AtoonTitleTranslationButton(id: String, original: String) {
                     busy = false
                 }
             }
-        }) {
-            Text(context.stringResource(when {
-                busy -> KMR.strings.komora_translate_busy
-                saved != null -> KMR.strings.komora_translate_again
-                else -> KMR.strings.komora_translate_action
-            }))
-        }
+    }
+    val label = context.stringResource(when {
+        busy -> KMR.strings.komora_translate_busy
+        saved != null -> KMR.strings.komora_translate_again
+        else -> KMR.strings.komora_translate_action
+    })
+    val resetAction: @Composable () -> Unit = {
         if (saved != null) TextButton(enabled = !busy, onClick = {
             busy = true
             scope.launch {
@@ -161,6 +167,24 @@ internal fun AtoonTitleTranslationButton(id: String, original: String) {
                 }
             }
         }) { Text(context.stringResource(KMR.strings.komora_translate_reset)) }
+    }
+    if (styled) {
+        Column {
+            FilledTonalButton(
+                onClick = translateAction,
+                enabled = !busy && original.isNotBlank(),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) {
+                Icon(Icons.Outlined.Translate, contentDescription = null, modifier = Modifier.size(18.dp))
+                Text(label, Modifier.padding(start = 6.dp))
+            }
+            resetAction()
+        }
+    } else {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            TextButton(enabled = !busy && original.isNotBlank(), onClick = translateAction) { Text(label) }
+            resetAction()
+        }
     }
     if (saved != null) Text(original, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     pending?.let { value ->
