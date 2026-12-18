@@ -152,7 +152,7 @@ internal class AtoonHomeScreen : Screen() {
                                 onContinueReadingClicked = { item: LibraryManga ->
                                     scope.launch {
                                         // KMK -->
-                                        val original = state.favorites.firstOrNull { it.id == item.id }?.libraryManga?.manga ?: item.manga
+                                        val original = state.libraryData.favoritesById[item.id]?.libraryManga?.manga ?: return@launch
                                         val chapter = model.getNextUnreadChapter(original)
                                         // KMK <--
                                         if (chapter != null) context.startActivity(ReaderActivity.newIntent(context, item.manga.id, chapter.id))
@@ -174,7 +174,7 @@ internal class AtoonHomeScreen : Screen() {
                                         if (translated == manga.title) {
                                             item
                                         } else {
-                                            item.copy(libraryManga = item.libraryManga.copy(manga = manga.copy(title = translated)))
+                                            item.copy(libraryManga = item.libraryManga.copy(manga = manga.copy(ogTitle = translated)))
                                         }
                                     }
                                     // KMK <--
