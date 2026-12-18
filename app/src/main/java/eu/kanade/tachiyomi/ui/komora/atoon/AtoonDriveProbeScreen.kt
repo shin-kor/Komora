@@ -154,12 +154,31 @@ internal class AtoonDriveProbeScreen : Screen() {
                         val probe = AtoonDriveProbe(access)
                         if (registered == null) {
                             val snapshot = AtoonSyncJournal.parse(AtoonUserData.syncSnapshot(context).toString())
-                            val peer = requireNotNull(probe.exchangeInitialPreview(binding, writer, snapshot)) {
+                            var peer = requireNotNull(probe.exchangeInitialPreview(binding, writer, snapshot)) {
                                 context.stringResource(KMR.strings.komora_sync_preview_wait)
                             }
-                            AtoonUserData.enrollManualSync(context, binding, writer, peer)
-                            pinned = AtoonUserData.manualSyncBinding(context)
-                            message = context.stringResource(KMR.strings.komora_sync_manual_ready)
+                            var repair = AtoonInitialPreview.validateEnrollmentRepair(peer.remote, peer.local)
+                            var added = 0
+                            if (repair.pcOnly.isNotEmpty()) {
+                                val peerWriter = peer.peerWriter
+                                added = AtoonUserData.applyInitialPreview(context, binding.namespace, peer, repairBeforeEnrollment = true)
+                                val current = AtoonSyncJournal.parse(AtoonUserData.syncSnapshot(context).toString())
+                                peer = requireNotNull(probe.exchangeInitialPreview(binding, writer, current)) {
+                                    context.stringResource(KMR.strings.komora_sync_preview_wait)
+                                }
+                                check(peer.peerWriter == peerWriter) { "상대 기기 정보가 변경되었습니다. 기준점 설정을 다시 실행하세요." }
+                                repair = AtoonInitialPreview.validateEnrollmentRepair(peer.remote, peer.local)
+                            }
+                            approved = peer
+                            approvedCode = binding.toString()
+                            if (repair.pcOnly.isNotEmpty() || repair.androidOnly.isNotEmpty()) {
+                                message = "누락 단편 ${added}개 자동 등록 및 서재 정보 전송 완료. PC에서 기준점 설정을 실행한 후 모바일에서 다시 눌러주세요. (PC 전용 ${repair.pcOnly.size} / 모바일 전용 ${repair.androidOnly.size})"
+                            } else {
+                                AtoonUserData.enrollManualSync(context, binding, writer, peer)
+                                pinned = AtoonUserData.manualSyncBinding(context)
+                                approved = null
+                                message = "기준점 설정 완료 (누락 단편 ${added}개 자동 등록). 상대 기기에서도 기준점을 설정한 후 정보를 변경하세요."
+                            }
                         } else {
                             val token = approvalToken
                             approvalToken = null
@@ -459,7 +478,7 @@ internal class AtoonDriveProbeScreen : Screen() {
                                 modifier = Modifier.fillMaxWidth(),
                             ) { Text(context.stringResource(KMR.strings.komora_sync_initial_apply)) }
                         }
-                        Text("양쪽 최초 통합을 완료한 뒤 기준점을 설정하세요. 별점·선호 차이는 이후 동기화에서 병합하거나 충돌 시 선택합니다. 다운로드 파일은 공유하지 않습니다.", style = MaterialTheme.typography.bodySmall)
+                        Text("기준점 설정 시 누락된 단편을 자동 등록합니다. 양쪽에서 기준점 설정을 실행하세요. 별점·선호 차이는 이후 동기화에서 처리하며 다운로드 파일은 공유하지 않습니다.", style = MaterialTheme.typography.bodySmall)
                         Button(
                             enabled = loaded && !busy && enabled && imported && syncCode.isNotBlank(),
                             onClick = { authorize(interactive = false, manual = true) },

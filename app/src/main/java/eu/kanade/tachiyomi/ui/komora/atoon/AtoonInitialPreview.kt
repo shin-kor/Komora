@@ -30,6 +30,22 @@ internal object AtoonInitialPreview {
         snapshot.getValue("pending").jsonArray
     }
 
+    fun validateEnrollmentRepair(pc: JsonObject, android: JsonObject): Overview {
+        val overview = compare(pc, android)
+        require(overview.structureConflicts.isEmpty() && overview.pcPending == 0 && overview.androidPending == 0) {
+            "구조 충돌 또는 정보 보완 항목을 먼저 해결하세요."
+        }
+        fun standalone(snapshot: JsonObject, id: String): Boolean {
+            val member = section(snapshot, "membership")[id]?.jsonObject ?: return false
+            return member["state"] == JsonPrimitive("standalone") && member["groupId"] == JsonNull &&
+                id in section(snapshot, "original") && id in section(snapshot, "standalone")
+        }
+        require(overview.pcOnly.all { standalone(pc, it) } && overview.androidOnly.all { standalone(android, it) }) {
+            "단편 이외의 서재 구조 불일치는 자동 등록하지 않습니다. 병합 구성 확인이 필요합니다."
+        }
+        return overview
+    }
+
     fun compare(pc: JsonObject, android: JsonObject): Overview {
         validate(pc, "atpc")
         validate(android, "atko")

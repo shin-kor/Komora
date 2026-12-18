@@ -707,19 +707,23 @@ internal object AtoonUserData {
 
     // KMK -->
     // Only a user-approved additive first import; never replay snapshots for continuing sync.
-    suspend fun applyInitialPreview(context: Context, namespace: String, approved: AtoonInitialPreview.Exchange): Int =
+    suspend fun applyInitialPreview(context: Context, namespace: String, approved: AtoonInitialPreview.Exchange, repairBeforeEnrollment: Boolean = false): Int =
         withContext(Dispatchers.IO) { lock.withLock {
             require(AtoonSyncFixture.writer(namespace))
             val prefs = context.getSharedPreferences("atoon-sync-initial-import-v1", Context.MODE_PRIVATE)
-            check(!prefs.getBoolean(namespace, false)) { "이 운영 폴더의 최초 통합은 이미 완료되었습니다." }
+            val imported = prefs.getBoolean(namespace, false)
+            check(imported == repairBeforeEnrollment) {
+                if (imported) "이 운영 폴더의 최초 통합은 이미 완료되었습니다." else "최초 통합 적용을 먼저 실행하세요."
+            }
             val repository = AtoonRepository.get(context)
             val db = repository.db
             AtoonMergeService.recover(db)
+            check(db.manualBinding() == null && db.syncState() == null) { "기준점 설정 이후에는 일반 동기화를 사용하세요." }
             val current = AtoonSyncJournal.parse(AtoonSyncSnapshot.capture(context, db).toString())
             check(current == approved.local) { "서재가 변경되었습니다. 다시 비교하세요." }
             val remote = approved.remote
             AtoonSyncWire.validatePreview(remote, "atpc")
-            val overview = AtoonInitialPreview.compare(remote, current)
+            val overview = if (repairBeforeEnrollment) AtoonInitialPreview.validateEnrollmentRepair(remote, current) else AtoonInitialPreview.compare(remote, current)
             require(overview.structureConflicts.isEmpty() && overview.pcPending == 0 && overview.androidPending == 0) {
                 "구조 충돌 또는 정보 보완 항목을 먼저 해결하세요."
             }
@@ -746,10 +750,10 @@ internal object AtoonUserData {
                 val member = memberships.getValue(id).jsonObject
                 val custom = standalone[id]?.jsonObject
                 require(
-                    (member.str("state") == "standalone" && custom != null && custom.str("chapterAlias") == null) ||
+                    (member.str("state") == "standalone" && custom != null && (repairBeforeEnrollment || custom.str("chapterAlias") == null)) ||
                         (member.str("state") == "grouped" && member.str("groupId")?.let { it in newGroups } == true),
                 ) { "단편 회차 별칭 또는 병합 충돌은 후속 구조 동기화에서 적용합니다." }
-                require(custom?.str("titleOverride")?.isNotBlank() != false)
+                require(custom?.str("titleOverride")?.isNotBlank() != false && custom?.str("chapterAlias")?.isNotBlank() != false)
                 val info = originals.getValue(id).jsonObject
                 val url = requireNotNull(info.str("sourceUrl")?.toHttpUrlOrNull())
                 val number = id.substringAfter(':')
@@ -763,7 +767,7 @@ internal object AtoonUserData {
                     "", info["pageCount"]?.jsonPrimitive?.intOrNull)
             }
             val localPreferences = current.getValue("preference").jsonObject
-            val newPreferences = remote.getValue("preference").jsonObject.filterKeys { it !in localPreferences }
+            val newPreferences = remote.getValue("preference").jsonObject.filterKeys { !repairBeforeEnrollment && it !in localPreferences }
             // Validate the same key normalization before any favorite is changed.
             newPreferences.forEach { (key, entry) ->
                 val display = requireNotNull(entry.jsonObject.str("displayName"))
@@ -786,6 +790,11 @@ internal object AtoonUserData {
                 }
                 val cached = Injekt.get<MangaRepository>().getMangaBySourceId(AtoonSource.ID)
                     .single { AtoonSyncSnapshot.originalId(it.url) == id }
+                if (repairBeforeEnrollment && memberships.getValue(id).jsonObject.str("state") == "standalone") {
+                    standalone[id]?.jsonObject?.str("chapterAlias")?.let { alias ->
+                        if (db.aliases(cached.id)[cached.url].isNullOrBlank()) db.setAlias(cached.id, cached.url, alias)
+                    }
+                }
                 comic.pageCount?.let { repository.rememberPageCount(cached.url, it) }
             }
             if (newGroups.isNotEmpty()) {
@@ -801,14 +810,14 @@ internal object AtoonUserData {
             val localRatings = current.getValue("rating").jsonObject
             val eligible = current.getValue("membership").jsonObject.keys + overview.pcOnly + current.getValue("group").jsonObject.keys + newGroups.keys
             remote.getValue("rating").jsonObject.forEach { (key, entry) ->
-                if (key !in localRatings && key.substringAfter(':') in eligible) {
+                if (key !in localRatings && key.substringAfter(':') in eligible && (!repairBeforeEnrollment || key.substringAfter(':') in missing)) {
                     check(setSyncRating(context, key, AtoonRating.parse(entry.jsonObject["value"])))
                 }
             }
             // KMK -->
             val localTranslations = j.section(current, "translation")
             j.section(remote, "translation").forEach { (key, entry) ->
-                if (key !in localTranslations) {
+                if (key !in localTranslations && (!repairBeforeEnrollment || key in missing)) {
                     val value = entry.jsonObject
                     db.setTitleTranslation(key, AtoonTranslatedTitle(j.str(value, "original"), j.str(value, "translated")))
                 }
@@ -820,7 +829,7 @@ internal object AtoonUserData {
             }
             works.value = db.userData()
             mangaWorks.value = AtoonLibraryRepository.workStats(db)
-            check(prefs.edit().putBoolean(namespace, true).commit())
+            if (!repairBeforeEnrollment) check(prefs.edit().putBoolean(namespace, true).commit())
             comics.size
         } }
     // KMK <--

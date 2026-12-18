@@ -41,6 +41,30 @@ class AtoonTranslationSyncTest {
     }
 
     @Test
+    fun setupRepairOnlyAllowsAdditiveStandaloneDifferences() {
+        val emptyPc = JsonObject(before + ("source" to j.text("atpc")))
+        fun standalone(snapshot: JsonObject, id: String): JsonObject {
+            var result = j.setSection(snapshot, "membership", id, j.parse("""{"state":"standalone","groupId":null}"""))
+            result = j.setSection(result, "original", id, j.parse("""{"title":"Original","sourceUrl":"https://example.com/reader/123.html"}"""))
+            return j.setSection(result, "standalone", id, j.parse("""{"titleOverride":null,"chapterAlias":null}"""))
+        }
+        val pc = standalone(emptyPc, "atoon:123")
+        val mobile = standalone(before, "atoon:124")
+        val diff = AtoonInitialPreview.validateEnrollmentRepair(pc, mobile)
+        assertEquals(listOf("atoon:123"), diff.pcOnly)
+        assertEquals(listOf("atoon:124"), diff.androidOnly)
+        val bothPc = standalone(pc, "atoon:124")
+        val bothMobile = standalone(mobile, "atoon:123")
+        val aligned = AtoonInitialPreview.validateEnrollmentRepair(bothPc, bothMobile)
+        assertTrue(aligned.pcOnly.isEmpty() && aligned.androidOnly.isEmpty())
+        val grouped = j.setSection(mobile, "membership", "atoon:124",
+            j.parse("""{"state":"grouped","groupId":"00000000-0000-4000-8000-000000000004"}"""))
+        assertTrue(runCatching { AtoonInitialPreview.validateEnrollmentRepair(pc, grouped) }.isFailure)
+        val pending = JsonObject(mobile + ("pending" to j.parse("""{"items":["atoon:124"]}""").getValue("items")))
+        assertTrue(runCatching { AtoonInitialPreview.validateEnrollmentRepair(pc, pending) }.isFailure)
+    }
+
+    @Test
     fun initialPreferenceMismatchAndCausalConflictChoice() {
         val green = j.parse("""{"displayName":"sample","color":"#00FF00"}""")
         val red = j.parse("""{"displayName":"sample","color":"#FF0000"}""")
