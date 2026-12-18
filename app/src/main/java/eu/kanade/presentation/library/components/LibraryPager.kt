@@ -65,7 +65,8 @@ fun LibraryPager(
             return@HorizontalPager
         }
 
-        val displayMode by getDisplayMode(page)
+        // Read once for this composition; keep the layout and branch on the same value.
+        val displayMode = getDisplayMode(page).value
         val columns by if (displayMode != LibraryDisplayMode.List) {
             val configuration = LocalConfiguration.current
             val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -134,6 +135,21 @@ fun LibraryPager(
                 )
             }
             // KMK <--
+            // Defensive fallback for unexpected runtime mode values.
+            else -> {
+                LibraryCompactGrid(
+                    items = items,
+                    showTitle = true,
+                    columns = columns.coerceAtLeast(1),
+                    contentPadding = contentPadding,
+                    selection = selection,
+                    onClick = onClickManga,
+                    onLongClick = onLongClickManga,
+                    onClickContinueReading = onClickContinueReading,
+                    searchQuery = searchQuery,
+                    onGlobalSearchClicked = onGlobalSearchClicked,
+                )
+            }
         }
     }
 }
@@ -173,3 +189,4 @@ private fun LibraryPagerEmptyScreen(
         )
     }
 }
+

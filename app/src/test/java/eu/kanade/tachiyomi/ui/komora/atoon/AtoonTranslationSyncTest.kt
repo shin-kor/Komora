@@ -3,6 +3,7 @@ package eu.kanade.tachiyomi.ui.komora.atoon
 import kotlinx.serialization.json.JsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 
 // KMK -->
@@ -11,6 +12,17 @@ class AtoonTranslationSyncTest {
     private val writer = "00000000-0000-4000-8000-000000000001"
     private val namespace = "00000000-0000-4000-8000-000000000002"
     private val before = j.parse("""{"schemaVersion":1,"source":"atko","pending":[],"membership":{},"group":{},"original":{},"standalone":{},"rating":{},"preference":{}}""")
+
+    @Test
+    fun simultaneousStandaloneRegistrationRequiresLocalJournalEvidence() {
+        val change = j.parse("""{"entity":"membership","key":"atoon:123","op":"put","value":{"state":"standalone","groupId":null}}""")
+        val event = j.event(writer, 1, "2026-12-18T00:00:00Z", true, listOf(change), JsonObject(emptyMap()))
+        assertTrue(j.isLocalStandaloneRegistration("atoon:123", writer, "$writer:1", event))
+        assertFalse(j.isLocalStandaloneRegistration("atoon:124", writer, "$writer:1", event))
+        assertFalse(j.isLocalStandaloneRegistration("atoon:123", writer, "$writer:2", event))
+        assertFalse(j.isLocalStandaloneRegistration("atoon:123", namespace, "$writer:1", event))
+        assertFalse(j.isLocalStandaloneRegistration("atoon:123", writer, "$writer:1", null))
+    }
 
     @Test
     fun translationPutAndResetUseIndependentDataEvents() {

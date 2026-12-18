@@ -445,10 +445,24 @@ internal object AtoonUserData {
             val key = j.str(change, "key")
             val entity = j.str(change, "entity")
             if (entity == "original" && j.str(event, "kind") == "data" && j.str(change, "op") == "put") {
-                require(j.memberState(baseline, key) == null && j.memberState(captured, key) == null) { "기존 작품 등록 충돌" }
                 val info = change.getValue("value").jsonObject
                 manualComic(context, key, info) // Validate identity before staging.
-                val target = j.setSection(baseline, "original", key, info)
+                val oldMember = j.memberState(baseline, key)
+                val currentMember = j.memberState(captured, key)
+                val target = if (oldMember == null && currentMember == null) {
+                    j.setSection(baseline, "original", key, info)
+                } else {
+                    val revision = clocks["membership/$key"]?.jsonPrimitive?.contentOrNull
+                    val localEvent = revision?.takeIf { it.startsWith("${state.writer}:") }
+                        ?.substringAfter(':')?.toLongOrNull()?.let(db::syncOutboxEvent)?.let(j::parse)
+                    require(oldMember == "standalone" && currentMember == "standalone" &&
+                        j.isLocalStandaloneRegistration(key, state.writer, revision, localEvent)) {
+                        "기존 작품 등록 충돌"
+                    }
+                    // The following membership event still requires equivalent-revision approval.
+                    // Preserve the actual local metadata instead of overwriting it.
+                    baseline
+                }
                 db.finishManualEvent(state, id, event.toString(), target.toString(), JsonObject(clocks).toString()) {}
                 return true
             }
@@ -939,6 +953,7 @@ internal class AtoonPreferencesScreen(private val kind: String) : Screen() {
         editing?.let { AtoonPreferenceDialog(kind, it) { editing = null } }
     }
 }
+
 
 
 

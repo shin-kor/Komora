@@ -75,6 +75,15 @@ internal object AtoonSyncJournal {
     fun memberState(snapshot: JsonObject, key: String): String? =
         section(snapshot, "membership")[key]?.jsonObject?.get("state")?.jsonPrimitive?.content
 
+    // The immutable local registration must prove that an existing standalone was locally added.
+    fun isLocalStandaloneRegistration(key: String, writer: String, revision: String?, event: JsonObject?): Boolean {
+        if (revision == null || !revision.startsWith("$writer:") || event == null ||
+            str(event, "eventId") != revision || str(event, "kind") != "structure") return false
+        val change = event.getValue("changes").jsonArray.singleOrNull()?.jsonObject ?: return false
+        return str(change, "entity") == "membership" && str(change, "key") == key &&
+            str(change, "op") == "put" && str(change.getValue("value").jsonObject, "state") == "standalone"
+    }
+
     fun standaloneChanges(before: JsonObject, after: JsonObject): List<JsonObject> {
         if (after["pending"]?.jsonArray?.isEmpty() != true) return emptyList()
         return (section(before, "membership").keys + section(after, "membership").keys).sorted().mapNotNull { key ->
@@ -484,5 +493,6 @@ internal object AtoonSyncJournal {
             "changes" to JsonArray(changes))
     }
 }
+
 
 
