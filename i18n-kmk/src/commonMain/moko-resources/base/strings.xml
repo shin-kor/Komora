@@ -321,7 +321,9 @@
     <string name="komora_translate_key_missing">API 키 미설정</string>
     <string name="komora_translate_model">Gemini 모델 ID</string>
     <string name="komora_translate_saved">번역 설정 저장 완료</string>
-    <string name="komora_translate_settings_error">설정을 저장하지 못했습니다. 키와 모델 ID를 확인하세요.</string>
+    <string name="komora_translate_settings_error">기기에 번역 설정을 저장하거나 삭제하지 못했습니다. 다시 시도해 주세요.</string>
+    <string name="komora_translate_key_format_error">API 키 형식 오류: 공백이나 줄바꿈 없이 발급된 키 전체를 입력하세요.</string>
+    <string name="komora_translate_model_format_error">모델 ID 형식 오류: gemini-3.5-flash-lite처럼 입력하세요.</string>
     <string name="komora_translate_remove_key">API 키 삭제</string>
     <string name="komora_translate_key_error">Atoon 설정에서 API 키와 프로젝트 접근 권한을 확인하세요.</string>
     <string name="komora_translate_model_error">모델을 사용할 수 없습니다. Atoon 설정에서 모델 ID를 확인하세요.</string>

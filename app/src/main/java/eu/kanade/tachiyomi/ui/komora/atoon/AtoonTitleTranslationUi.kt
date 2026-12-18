@@ -69,6 +69,14 @@ internal fun AtoonTranslationSettings() {
                     message = context.stringResource(KMR.strings.komora_translate_saved)
                 } catch (e: CancellationException) {
                     throw e
+                } catch (e: AtoonTitleTranslations.TranslationFailure) {
+                    message = context.stringResource(
+                        when (e.kind) {
+                            "key_format" -> KMR.strings.komora_translate_key_format_error
+                            "model_format" -> KMR.strings.komora_translate_model_format_error
+                            else -> KMR.strings.komora_translate_settings_error
+                        },
+                    )
                 } catch (_: Exception) {
                     message = context.stringResource(KMR.strings.komora_translate_settings_error)
                 } finally {
