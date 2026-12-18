@@ -312,6 +312,25 @@
     <string name="komora_sync_custom_chapter">회차명</string>
     <string name="komora_sync_custom_reset">비워 두면 원본 이름으로 복원합니다.</string>
     <string name="komora_sync_custom_save">저장</string>
+
+    <!-- Komora Atoon title translation -->
+    <string name="komora_translate_settings">제목 번역 (Gemini)</string>
+    <string name="komora_translate_privacy">Google AI Studio에서 API 키를 발급받아 입력하세요. 번역 버튼을 눌렀을 때 해당 제목만 Google에 전송합니다. 무료 요금제의 요청은 서비스 개선에 사용될 수 있으며 유료 프로젝트는 과금될 수 있습니다. 키와 번역은 PC 동기화 대상이 아닙니다.</string>
+    <string name="komora_translate_api_key">Gemini API 키</string>
+    <string name="komora_translate_key_saved">키 저장됨 (변경할 때만 입력)</string>
+    <string name="komora_translate_key_missing">API 키 미설정</string>
+    <string name="komora_translate_model">Gemini 모델 ID</string>
+    <string name="komora_translate_saved">번역 설정 저장 완료</string>
+    <string name="komora_translate_settings_error">설정을 저장하지 못했습니다. 키와 모델 ID를 확인하세요.</string>
+    <string name="komora_translate_remove_key">API 키 삭제</string>
+    <string name="komora_translate_key_error">Atoon 설정에서 API 키와 프로젝트 접근 권한을 확인하세요.</string>
+    <string name="komora_translate_model_error">모델을 사용할 수 없습니다. Atoon 설정에서 모델 ID를 확인하세요.</string>
+    <string name="komora_translate_quota">Gemini 요청 한도에 도달했습니다. 잠시 후 다시 시도하세요.</string>
+    <string name="komora_translate_blocked">Google에서 번역을 반환하지 않았거나 생성이 중단되었습니다.</string>
+    <string name="komora_translate_error">번역을 처리하지 못했습니다. 연결 상태와 설정을 확인하고 다시 시도하세요.</string>
+    <string name="komora_translate_busy">번역 중…</string>
+    <string name="komora_translate_again">다시 번역</string>
+    <string name="komora_translate_action">제목 번역</string>
+    <string name="komora_translate_reset">원본 복원</string>
+    <string name="komora_translate_preview">번역 결과 확인</string>
 </resources>
-
-

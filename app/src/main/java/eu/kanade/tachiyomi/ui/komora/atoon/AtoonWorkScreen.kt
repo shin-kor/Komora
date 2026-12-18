@@ -59,6 +59,10 @@ internal class AtoonWorkScreen(private val mangaId: Long) : Screen() {
         val repo = remember { AtoonRepository.get(context) }
         val scope = rememberCoroutineScope()
         val lifecycle = LocalLifecycleOwner.current.lifecycle
+        // KMK -->
+        val translations by AtoonTitleTranslations.titles.collectAsState()
+        LaunchedEffect(Unit) { AtoonTitleTranslations.load(context) }
+        // KMK <--
         val preferences by AtoonUserData.preferences.collectAsState()
         val users by AtoonUserData.works.collectAsState()
         var work by remember { mutableStateOf<AtoonLibraryWork?>(null) }
@@ -194,10 +198,19 @@ internal class AtoonWorkScreen(private val mangaId: Long) : Screen() {
                     item {
                         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            // Single original title is already present in the chapter row.
-                            if (current.chapters.size > 1 || current.chapters.singleOrNull()?.original?.title?.let { it != current.manga.title } == true) {
-                                Text(current.manga.title, style = MaterialTheme.typography.headlineSmall)
+                            // KMK -->
+                            val original = current.chapters.singleOrNull()?.original
+                            val grouped = AtoonLibraryRepository.isGroup(current.manga) || current.chapters.size > 1
+                            if (grouped || original == null || original.title != current.manga.title) {
+                                val title = translations.displayTitle(current.manga.url, current.manga.title)
+                                Text(title, style = MaterialTheme.typography.headlineSmall)
                             }
+                            if (grouped || original == null) {
+                                AtoonTitleTranslationButton(current.manga.url, current.manga.title)
+                            } else {
+                                AtoonTitleTranslationButton(original.toonId, original.title)
+                            }
+                            // KMK <--
                             FilledTonalButton(
                                 onClick = {
                                     val next = current.chapters.firstOrNull { !it.chapter.read } ?: current.chapters.firstOrNull()
@@ -245,4 +258,3 @@ internal class AtoonWorkScreen(private val mangaId: Long) : Screen() {
         }
     }
 }
-

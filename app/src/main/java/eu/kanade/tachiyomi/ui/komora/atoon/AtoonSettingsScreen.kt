@@ -89,6 +89,11 @@ internal class AtoonSettingsScreen : Screen() {
                 // KMK -->
                 TextButton(onClick = { navigator.push(AtoonDriveProbeScreen()) }) { Text(context.stringResource(KMR.strings.komora_sync_settings_title)) }
                 // KMK <--
+                // KMK -->
+                HorizontalDivider()
+                AtoonTranslationSettings()
+                HorizontalDivider()
+                // KMK <--
                 Text("저장 공간", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
                 ListItem(
                     headlineContent = { Text("이미지 캐시 관리") },
@@ -99,5 +104,3 @@ internal class AtoonSettingsScreen : Screen() {
         }
     }
 }
-
-

@@ -116,6 +116,11 @@ private fun OriginalContent(toonId: String, initial: AtoonComic? = null, onDismi
                         onPreference = { kind, display -> preference = kind to display },
                         footer = { if (owner != null) Text("열람 ${users[toonId]?.reads ?: 0}회 · 별점 ${users[toonId]?.rating?.let(AtoonRating::label) ?: "-"}") },
                     )
+                    // KMK -->
+                    Column(Modifier.padding(horizontal = 16.dp)) {
+                        AtoonTitleTranslationButton(original.toonId, original.title)
+                    }
+                    // KMK <--
                     TextButton(enabled = !busy, onClick = { open(true) }) { Text("읽기") }
                     TextButton(onClick = { preview = true }) { Text("미리보기") }
                     val parent = owner

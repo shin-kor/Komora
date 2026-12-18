@@ -97,6 +97,10 @@ internal class AtoonHomeScreen : Screen() {
                 }
             }
         }
+        // KMK -->
+        val translations by AtoonTitleTranslations.titles.collectAsState()
+        androidx.compose.runtime.LaunchedEffect(Unit) { AtoonTitleTranslations.load(context) }
+        // KMK <--
         val users by AtoonUserData.mangaWorks.collectAsState()
         var sort by rememberSaveable { mutableStateOf(0) }
         androidx.compose.runtime.LaunchedEffect(Unit) { AtoonUserData.load(context) }
@@ -147,7 +151,10 @@ internal class AtoonHomeScreen : Screen() {
                                 onClickManga = { navigator.push(AtoonWorkScreen(it)) },
                                 onContinueReadingClicked = { item: LibraryManga ->
                                     scope.launch {
-                                        val chapter = model.getNextUnreadChapter(item.manga)
+                                        // KMK -->
+                                        val original = state.favorites.firstOrNull { it.id == item.id }?.libraryManga?.manga ?: item.manga
+                                        val chapter = model.getNextUnreadChapter(original)
+                                        // KMK <--
                                         if (chapter != null) context.startActivity(ReaderActivity.newIntent(context, item.manga.id, chapter.id))
                                     }
                                     Unit
@@ -160,7 +167,17 @@ internal class AtoonHomeScreen : Screen() {
                                 getDisplayMode = { model.getDisplayMode() },
                                 getColumnsForOrientation = { model.getColumnsForOrientation(it) },
                                 getItemsForCategory = { category ->
-                                    val items = state.getItemsForCategory(category)
+                                    // KMK -->
+                                    val items = state.getItemsForCategory(category).map { item ->
+                                        val manga = item.libraryManga.manga
+                                        val translated = translations.displayTitle(manga.url, manga.title)
+                                        if (translated == manga.title) {
+                                            item
+                                        } else {
+                                            item.copy(libraryManga = item.libraryManga.copy(manga = manga.copy(title = translated)))
+                                        }
+                                    }
+                                    // KMK <--
                                     when (sort) {
                                         1 -> items.sortedByDescending { users[it.libraryManga.manga.id]?.rating ?: 0.0 }
                                         2 -> items.sortedByDescending { users[it.libraryManga.manga.id]?.reads ?: 0L }

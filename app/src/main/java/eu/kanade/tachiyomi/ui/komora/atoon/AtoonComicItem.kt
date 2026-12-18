@@ -91,6 +91,16 @@ internal fun AtoonComicItem(
     onDetail: (() -> Unit)? = null,
     fullTitle: Boolean = false,
 ) {
+    // KMK -->
+    val context = LocalContext.current
+    val translations by AtoonTitleTranslations.titles.collectAsState()
+    LaunchedEffect(Unit) { AtoonTitleTranslations.load(context) }
+    val shownTitle = if (title == comic.title || title == comic.chapterName) {
+        translations.displayTitle(comic.toonId, comic.title).takeIf { it != comic.title } ?: title
+    } else {
+        title
+    }
+    // KMK <--
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -130,7 +140,9 @@ internal fun AtoonComicItem(
         )
         Column(Modifier.weight(1f).heightIn(min = coverWidth * 1.5f).combinedClickable(onClick = { onOpen() }, onLongClick = onDetail)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = if (fullTitle) Int.MAX_VALUE else 2, overflow = if (fullTitle) TextOverflow.Clip else TextOverflow.Ellipsis)
+                // KMK -->
+                Text(shownTitle, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = if (fullTitle) Int.MAX_VALUE else 2, overflow = if (fullTitle) TextOverflow.Clip else TextOverflow.Ellipsis)
+                // KMK <--
                 trailing()
 
             }
