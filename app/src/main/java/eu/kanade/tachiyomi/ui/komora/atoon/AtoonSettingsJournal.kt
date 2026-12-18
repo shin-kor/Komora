@@ -17,21 +17,38 @@ internal object AtoonSettingsJournal {
         return if (entity == "preference") a.jsonObject["color"] == b.jsonObject["color"] else a == b
     }
 
-    fun compatible(local: JsonObject, remote: JsonObject): Boolean {
+    private fun activeRatings(snapshot: JsonObject): JsonObject {
+        val members = j.section(snapshot, "membership").keys
+        val groups = j.section(snapshot, "group").keys
+        return JsonObject(j.section(snapshot, "rating").filterKeys { key ->
+            if (key.startsWith("group:")) key.substringAfter(':') in groups else key.substringAfter(':') in members
+        })
+    }
+
+    fun compatible(local: JsonObject, remote: JsonObject): Boolean = compatibilityIssue(local, remote) == null
+
+    fun compatibilityIssue(local: JsonObject, remote: JsonObject): String? {
         j.ready(local)
         j.ready(remote)
-        if (listOf("membership", "group").any { local[it] != remote[it] }) return false
-        return entities.filterNot { it == "translation" }.all { entity ->
-            val a = j.section(local, entity)
-            val b = j.section(remote, entity)
-            a.keys == b.keys && a.all { (key, value) -> same(entity, value, b[key]) }
+        val problems = mutableListOf<String>()
+        fun compare(entity: String, label: String, a: JsonObject, b: JsonObject) {
+            val differences = (a.keys + b.keys).sorted().filter { key -> !same(entity, a[key], b[key]) }
+            if (differences.isNotEmpty()) {
+                problems += "$label ${differences.size}건: " + differences.take(8).joinToString(", ") +
+                    if (differences.size > 8) " …" else ""
+            }
         }
+        compare("membership", "서재 등록", j.section(local, "membership"), j.section(remote, "membership"))
+        compare("group", "병합 구성", j.section(local, "group"), j.section(remote, "group"))
+        compare("rating", "현재 서재 별점", activeRatings(local), activeRatings(remote))
+        compare("preference", "선호 태그/작가", j.section(local, "preference"), j.section(remote, "preference"))
+        return problems.takeIf { it.isNotEmpty() }?.joinToString("\n")
     }
 
     fun initialBaseline(local: JsonObject, remote: JsonObject): JsonObject {
         val other = j.section(remote, "translation")
         val common = j.section(local, "translation").filter { (key, value) -> value == other[key] }
-        return JsonObject(local + ("translation" to JsonObject(common)))
+        return JsonObject(local + mapOf("translation" to JsonObject(common), "rating" to activeRatings(local)))
     }
 
     fun scope(baseline: JsonObject, current: JsonObject): JsonObject {
@@ -96,3 +113,4 @@ internal object AtoonSettingsJournal {
     }
 }
 // KMK <--
+

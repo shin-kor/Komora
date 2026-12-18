@@ -25,6 +25,22 @@ class AtoonTranslationSyncTest {
     }
 
     @Test
+    fun removedOriginalRatingsDoNotBlockEnrollment() {
+        val rating = j.parse("""{"value":4}""")
+        val local = j.setSection(before, "rating", "work:atoon:123", rating)
+        assertTrue(AtoonSettingsJournal.compatible(local, before))
+        val baseline = AtoonSettingsJournal.initialBaseline(local, before)
+        assertTrue(j.section(baseline, "rating").isEmpty())
+        assertTrue(AtoonSettingsJournal.diff(baseline, AtoonSettingsJournal.scope(baseline, local)).isEmpty())
+        val member = j.parse("""{"state":"standalone","groupId":null}""")
+        val active = j.setSection(local, "membership", "atoon:123", member)
+        val activeBaseline = j.setSection(baseline, "membership", "atoon:123", member)
+        assertFalse(AtoonSettingsJournal.compatible(active, activeBaseline))
+        assertTrue(AtoonSettingsJournal.compatibilityIssue(active, activeBaseline)!!.contains("work:atoon:123"))
+        assertEquals("rating/work:atoon:123", j.path(AtoonSettingsJournal.diff(activeBaseline, AtoonSettingsJournal.scope(activeBaseline, active)).single()))
+    }
+
+    @Test
     fun translationPutAndResetUseIndependentDataEvents() {
         val value = j.parse("""{"original":"Original","translated":"번역"}""")
         val after = j.setSection(before, "translation", "atoon:123", value)

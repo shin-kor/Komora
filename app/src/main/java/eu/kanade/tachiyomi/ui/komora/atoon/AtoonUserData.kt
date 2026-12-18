@@ -278,9 +278,9 @@ internal object AtoonUserData {
             val prefs = context.getSharedPreferences("atoon-sync-initial-import-v1", Context.MODE_PRIVATE)
             check(prefs.getBoolean(binding.namespace, false)) { "최초 통합 적용을 먼저 실행하세요." }
             val current = AtoonSyncJournal.parse(AtoonSyncSnapshot.capture(context, db).toString())
-            check(current == exchange.local && AtoonSettingsJournal.compatible(current, exchange.remote)) {
-                "양쪽 최초 통합 및 별점·선호 값을 일치시킨 후 다시 실행하세요."
-            }
+            check(current == exchange.local) { "서재 정보가 변경되었습니다. 다시 비교하세요." }
+            val issue = AtoonSettingsJournal.compatibilityIssue(current, exchange.remote)
+            check(issue == null) { "동기화 기준점 불일치:\n$issue\n양쪽 값을 일치시킨 후 다시 실행하세요." }
             val peer = requireNotNull(exchange.peerWriter)
             require(AtoonSyncFixture.writer(peer) && peer != writer)
             db.initManualSync(AtoonDatabase.ManualBinding(binding.namespace, binding.folder, writer, peer), AtoonSettingsJournal.initialBaseline(current, exchange.remote).toString())
