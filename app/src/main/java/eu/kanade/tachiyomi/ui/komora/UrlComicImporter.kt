@@ -22,7 +22,13 @@ internal class UrlComicImporter(private val storage: StorageManager) {
         val uri = URI(rawUrl.trim())
         require((uri.scheme == "https" || uri.scheme == "http") && uri.userInfo == null) { "HTTP(S) URL을 입력하세요." }
         val extractor = ComicExtractors.requireExtractor(uri.toString(), expected)
-        val document = Jsoup.connect(uri.toString()).userAgent(USER_AGENT).timeout(30000).maxBodySize(4 * 1024 * 1024).get()
+        // KMK -->
+        val document = if (extractor == DCtoonComicExtractor) {
+            DCtoonListRequest.fetchPost(uri.toString(), USER_AGENT)
+        } else {
+            Jsoup.connect(uri.toString()).userAgent(USER_AGENT).timeout(30000).maxBodySize(4 * 1024 * 1024).get()
+        }
+        // KMK <--
         val canonical = extractor.canonicalUrl(uri.toString())
         var comic = if (!discoverSeries && extractor == DCtoonComicExtractor) {
             require(extractor.supports(URI(document.location()).host.orEmpty().lowercase())) { "지원하지 않는 이동 주소입니다." }
@@ -34,8 +40,12 @@ internal class UrlComicImporter(private val storage: StorageManager) {
             if (match != null) {
                 val desktop = "https://gall.dcinside.com/board/view/?id=" + match.groupValues[1] + "&no=" + match.groupValues[2]
                 val alternate = try {
-                    val doc = Jsoup.connect(desktop).userAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36")
-                        .timeout(15000).maxBodySize(4 * 1024 * 1024).get()
+                    // KMK -->
+                    val doc = DCtoonListRequest.fetchPost(
+                        desktop,
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36",
+                    )
+                    // KMK <--
                     ComicExtractors.extract(extractor, canonical, doc)
                 } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
                 if (alternate != null && (alternate.seriesGroups.size > comic.seriesGroups.size || alternate.chapters.size > comic.chapters.size)) {

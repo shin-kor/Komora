@@ -44,6 +44,41 @@ class DCtoonListRequestTest {
     }
 
     @Test
+    fun `post fetch returns parsed HTML with original URL`() {
+        val url = "https://m.dcinside.com/board/comic_new6/123"
+        val doc = DCtoonListRequest.fetchPost(
+            url,
+            "Komora test agent",
+            client(200, """<html><body><span class="title_subject">Example</span><div class="write_div"><img src="/sample.png"></div></body></html>"""),
+        )
+        doc.location() shouldBe url
+        doc.selectFirst("img")?.absUrl("src") shouldBe "https://m.dcinside.com/sample.png"
+    }
+
+    @Test
+    fun `post HTTP denial reports status without another request`() {
+        val url = "https://m.dcinside.com/board/comic_new6/123"
+        var count = 0
+        val denied = OkHttpClient.Builder().addInterceptor { chain ->
+            count++
+            chain.request().header("User-Agent") shouldBe "Komora test agent"
+            Response.Builder()
+                .request(chain.request())
+                .protocol(Protocol.HTTP_1_1)
+                .code(403)
+                .message("Forbidden")
+                .body("".toResponseBody())
+                .build()
+        }.build()
+        val error = assertThrows<IOException> {
+            DCtoonListRequest.fetchPost(url, "Komora test agent", denied)
+        }
+        error.message.orEmpty().contains("HTTP 403") shouldBe true
+        error.message.orEmpty().contains(url) shouldBe true
+        count shouldBe 1
+    }
+
+    @Test
     fun `URL-only exceptions preserve their type`() {
         val client = OkHttpClient.Builder()
             .addInterceptor { chain -> throw FileNotFoundException(chain.request().url.toString()) }
