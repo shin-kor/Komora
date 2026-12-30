@@ -14,7 +14,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import tachiyomi.domain.manga.repository.MangaRepository
 import uy.kohesive.injekt.Injekt
@@ -57,7 +56,6 @@ internal object DCtoonRecommendations {
     val count = _count.asStateFlow()
     private var loaded = false
     private val zone = ZoneId.of("Asia/Seoul")
-    private const val LIST_URL = "https://gall.dcinside.com/board/lists/?id=comic_new6&exception_mode=recommend"
     private const val MAX_PAGES = 500
     private fun prefs(context: Context) = context.getSharedPreferences("komora_recommendation_settings", 0)
     private fun file(context: Context) = AtomicFile(File(context.filesDir, "komora-recommendations.json"))
@@ -250,9 +248,9 @@ internal object DCtoonRecommendations {
             var complete = false
             for (page in 1..MAX_PAGES) {
                 coroutineContext.ensureActive()
-                val doc = Jsoup.connect(LIST_URL + "&page=" + page)
-                    .userAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36")
-                    .timeout(20000).maxBodySize(4 * 1024 * 1024).get()
+                // KMK -->
+                val doc = DCtoonListRequest.fetch(page)
+                // KMK <--
                 val posts = posts(doc)
                 check(posts.isNotEmpty()) { "개념글 목록을 읽지 못했습니다. 페이지 " + page }
                 val previous = checkNotNull(history)
